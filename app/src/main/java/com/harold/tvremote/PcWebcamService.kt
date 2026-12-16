@@ -155,6 +155,7 @@ class PcWebcamService : Service() {
     private var imageReader: ImageReader? = null
     private var mjpegServer: MjpegHttpServer? = null
     private var audioReceiver: WifiAudioReceiver? = null
+    private var discoveryResponder: PcDiscoveryResponder? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     @Volatile
@@ -185,11 +186,13 @@ class PcWebcamService : Service() {
             }
         }
         if (!PcToolsState.webcamRunning && !PcToolsState.speakerRunning) {
+            stopDiscovery()
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
+        ensureDiscoveryRunning()
         promoteForeground()
         return START_STICKY
     }
@@ -197,8 +200,65 @@ class PcWebcamService : Service() {
     override fun onDestroy() {
         stopWebcam()
         stopSpeaker()
+        stopDiscovery()
         releaseWakeLock()
         super.onDestroy()
+    }
+
+    private fun ensureDiscoveryRunning() {
+        if (discoveryResponder?.isRunning == true) return
+        val responder = PcDiscoveryResponder {
+            PcDiscoveryResponder.buildReplyJson(
+                deviceName = Build.MODEL ?: "Android Phone",
+                webcamPort = MjpegHttpServer.DEFAULT_PORT,
+                audioPort = WifiAudioConfig.DEFAULT_PORT,
+                webcamRunning = PcToolsState.webcamRunning,
+                speakerRunning = PcToolsState.speakerRunning
+            )
+        }
+        if (responder.start()) {
+            discoveryResponder = responder
+        }
+    }
+
+    private fun stopDiscovery() {
+        discoveryResponder?.stop()
+        discoveryResponder = null
+    }
+
+    private fun buildHubStatusJson(): String =
+        "{\"viewers\":${PcToolsState.viewerCount}," +
+            "\"front\":${PcToolsState.frontCamera}," +
+            "\"hd720p\":${PcToolsState.hd720p}," +
+            "\"torch\":${PcToolsState.torchOn}," +
+            "\"speakerRunning\":${PcToolsState.speakerRunning}}"
+
+    private fun handleHubCommand(action: String): String {
+        var needsCameraRestart = false
+        when (action) {
+            "flip" -> {
+                PcToolsState.frontCamera = !PcToolsState.frontCamera
+                if (PcToolsState.frontCamera) PcToolsState.torchOn = false
+                needsCameraRestart = true
+            }
+            "res" -> {
+                PcToolsState.hd720p = !PcToolsState.hd720p
+                needsCameraRestart = true
+            }
+            "torch" -> {
+                if (!PcToolsState.frontCamera) {
+                    PcToolsState.torchOn = !PcToolsState.torchOn
+                    needsCameraRestart = true
+                }
+            }
+        }
+        if (needsCameraRestart && PcToolsState.webcamRunning) {
+            cameraHandler?.post {
+                closeCameraOnly()
+                openCamera()
+            }
+        }
+        return buildHubStatusJson()
     }
 
     private fun acquireWakeLock() {
@@ -251,7 +311,9 @@ class PcWebcamService : Service() {
         val server = MjpegHttpServer(
             port = MjpegHttpServer.DEFAULT_PORT,
             onViewersChanged = { PcToolsState.viewerCount = it },
-            onError = { PcToolsState.statusMessage = it }
+            onError = { PcToolsState.statusMessage = it },
+            onStatusJson = { buildHubStatusJson() },
+            onCommand = { handleHubCommand(it) }
         )
         if (!server.start()) {
             return

@@ -49,6 +49,7 @@ import androidx.core.content.ContextCompat
 fun PcToolsTab(vm: RemoteViewModel) {
     val ctx = LocalContext.current
     var copiedMessage by remember { mutableStateOf("") }
+    var showQr by remember { mutableStateOf(false) }
     var hasCameraPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -103,6 +104,27 @@ fun PcToolsTab(vm: RemoteViewModel) {
                     text = copiedMessage.ifEmpty { PcToolsState.statusMessage },
                     color = Accent,
                     fontSize = 12.sp
+                )
+            }
+        }
+
+        if (webcamOn || speakerOn) {
+            val autoShape = RoundedCornerShape(14.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PanelElevated, autoShape)
+                    .border(1.dp, Accent.copy(alpha = 0.45f), autoShape)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(modifier = Modifier.size(8.dp).background(Good, CircleShape))
+                Text(
+                    text = "Auto-discovery active — double-click Start-TvRemote-PC.bat on Windows (no IP needed).",
+                    color = TextMain,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -217,11 +239,33 @@ fun PcToolsTab(vm: RemoteViewModel) {
                     fontSize = 11.sp
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Key3D("Copy browser URL", Modifier.weight(1f), faceHeight = 38.dp, fontSize = 12.sp) {
+                    Key3D("Copy URL", Modifier.weight(1f), faceHeight = 38.dp, fontSize = 12.sp) {
                         copyText("Webcam URL", PcToolsState.webcamUrl())
                     }
-                    Key3D("Copy /video URL", Modifier.weight(1f), faceHeight = 38.dp, fontSize = 12.sp) {
+                    Key3D("Copy /video", Modifier.weight(1f), faceHeight = 38.dp, fontSize = 12.sp) {
                         copyText("MJPEG URL", PcToolsState.videoStreamUrl())
+                    }
+                    Key3D(
+                        label = if (showQr) "Hide QR" else "Show QR",
+                        modifier = Modifier.weight(1f),
+                        base = if (showQr) Accent else KeyBase,
+                        faceHeight = 38.dp,
+                        fontSize = 12.sp
+                    ) {
+                        showQr = !showQr
+                    }
+                }
+                if (showQr && phoneIp.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        QrCodeBox(
+                            content = PcToolsState.webcamUrl(),
+                            modifier = Modifier.size(164.dp)
+                        )
                     }
                 }
             }
@@ -290,14 +334,14 @@ fun PcToolsTab(vm: RemoteViewModel) {
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Run on your Windows PC:", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("1-Click Windows Setup (No IP Needed):", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Python: ${WifiAudioConfig.pythonCommand(phoneIp)}",
+                    "Double-click tools\\Start-TvRemote-PC.bat on your PC. It installs dependencies once, auto-discovers your phone on Wi-Fi, opens the Webcam Hub, and streams PC audio.",
                     color = TextDim,
                     fontSize = 11.sp
                 )
                 Text(
-                    "FFmpeg: ${WifiAudioConfig.ffmpegCommand(phoneIp)}",
+                    "Or run manually: ${WifiAudioConfig.pythonCommand(phoneIp)}",
                     color = TextDim,
                     fontSize = 11.sp
                 )

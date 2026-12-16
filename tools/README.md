@@ -1,31 +1,40 @@
-# TvRemote PC Companion Tools
+# TvRemote PC Tools (Zero-Config Auto-Discovery)
 
-## 1. Wi-Fi PC Webcam (Works in background / while phone is locked)
+Use your Android phone as a **Wi-Fi PC Webcam** (works even when the phone is locked or in the background) and as a **Wi-Fi PC Speaker** (PC → Phone audio over LAN) — **without ever typing an IP address**.
 
-1. Open TvRemote on your phone and go to the **Tools** tab.
-2. Choose **Front** or **Back** camera and **480p** or **720p**, then tap **Start Webcam**.
-3. Once started, you can switch apps or lock your phone screen — Android's foreground service keeps the stream alive (the persistent notification and system camera indicator stay visible as required by Android).
-4. On your PC:
-   - **Any browser:** open `http://<phone-ip>:8080`
-   - **OBS Studio (Virtual Camera for Zoom, Teams, Meet, Discord):**
-     1. Add a **Media Source** (uncheck *Local File*, set Input to `http://<phone-ip>:8080/video`) or **Browser Source** (`http://<phone-ip>:8080`).
-     2. Click **Start Virtual Camera** in OBS.
-     3. Pick **OBS Virtual Camera** in Zoom / Teams / Google Meet / Discord.
+---
 
-## 2. Wi-Fi Speaker (Stream PC audio to your phone over Wi-Fi)
+## Easiest Way (Windows 1-Click Launcher)
 
-Standard unrooted Android phones block apps from acting as a native Bluetooth A2DP speaker, so TvRemote uses low-latency UDP PCM audio over Wi-Fi instead.
+1. On your phone, open **TvRemote → Tools** tab and tap **Start webcam** and/or **Start Wi-Fi speaker**.
+2. On your Windows PC (same Wi-Fi), double-click:
+   ```
+   tools\Start-TvRemote-PC.bat
+   ```
+3. That's it! On first run it installs `pyaudiowpatch` once automatically, then auto-discovers your phone on Wi-Fi, opens the interactive **Webcam Control Hub** in your browser (if webcam is on), and starts streaming PC audio to your phone (if speaker is on).
 
-1. Open TvRemote → **Tools** tab → tap **Start Wi-Fi Speaker** (listens on UDP port `50005`).
-2. On your Windows PC, run either:
+---
 
-### Option A — Python WASAPI Loopback (recommended)
-```powershell
-pip install pyaudiowpatch
-python tools/pc_audio_sender.py <phone-ip> 50005
-```
+## Manual / Advanced Options
 
-### Option B — FFmpeg (if Stereo Mix is enabled)
-```powershell
-ffmpeg -f dshow -i audio="Stereo Mix" -f s16le -ar 48000 -ac 2 udp://<phone-ip>:50005?pkt_size=1440
-```
+### 1. Wi-Fi PC Webcam (Browser / OBS Virtual Camera)
+- Scan the **QR code** shown in the **Tools** tab, or open `http://<phone-ip>:8080` in any browser.
+- The **Web Control Hub** lets you flip Front/Back camera, toggle Torch, switch 720p/480p, go Fullscreen, or save a snapshot directly from your PC.
+- **Use as a real PC webcam (Zoom, Meet, Teams, Discord):**
+  1. Open **OBS Studio** → **Sources** → **+** → **Media Source** (or **Browser Source**).
+  2. Set URL to `http://<phone-ip>:8080/video`.
+  3. Click **Start Virtual Camera** in OBS, then pick **OBS Virtual Camera** in Zoom/Meet/Discord.
+
+### 2. Wi-Fi Speaker (Python or FFmpeg)
+- **Auto-discover from terminal:**
+  ```powershell
+  python tools/pc_audio_sender.py
+  ```
+- **Manual IP override:**
+  ```powershell
+  python tools/pc_audio_sender.py 192.168.1.42 50005
+  ```
+- **FFmpeg one-liner (if Stereo Mix is enabled in Windows Sound settings):**
+  ```powershell
+  ffmpeg -f dshow -i audio="Stereo Mix" -f s16le -ar 48000 -ac 2 udp://192.168.1.42:50005?pkt_size=1440
+  ```

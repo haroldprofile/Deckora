@@ -18,7 +18,9 @@ import kotlin.concurrent.thread
 class MjpegHttpServer(
     val port: Int = DEFAULT_PORT,
     private val onViewersChanged: ((Int) -> Unit)? = null,
-    private val onError: ((String) -> Unit)? = null
+    private val onError: ((String) -> Unit)? = null,
+    private val onStatusJson: (() -> String)? = null,
+    private val onCommand: ((String) -> String?)? = null
 ) {
     companion object {
         const val DEFAULT_PORT = 8080
@@ -38,10 +40,63 @@ class MjpegHttpServer(
 
         fun indexHtml(): String =
             """<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>TvRemote PC Webcam</title>
-<style>body{margin:0;background:#111827;display:flex;align-items:center;justify-content:center;height:100vh;overflow:hidden;font-family:sans-serif;color:#e5e7eb}
-img{max-width:100vw;max-height:100vh;object-fit:contain;border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.5)}</style>
-</head><body><img src="/video" alt="TvRemote Webcam"/></body></html>"""
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TvRemote PC Hub</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0f172a;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:18px;gap:14px}
+.bar{width:100%;max-width:980px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:12px 16px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px}
+.dot{width:10px;height:10px;border-radius:999px;background:#22c55e;box-shadow:0 0 10px #22c55e}
+.pill{font-size:12px;padding:4px 10px;border-radius:999px;background:#0f172a;border:1px solid #334155;color:#94a3b8}
+.stage{width:100%;max-width:980px;background:#020617;border:1px solid #334155;border-radius:18px;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:360px;box-shadow:0 16px 40px rgba(0,0,0,.5)}
+.stage img{width:100%;max-height:72vh;object-fit:contain;display:block}
+.controls{width:100%;max-width:980px;display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+button,a.btn{appearance:none;border:1px solid #334155;background:#1e293b;color:#f1f5f9;padding:10px 16px;border-radius:12px;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none;transition:transform .08s,border-color .15s,background .15s;box-shadow:0 4px 0 #0b1220}
+button:hover,a.btn:hover{border-color:#22a99a;background:#26354d}
+button:active,a.btn:active{transform:translateY(2px);box-shadow:0 2px 0 #0b1220}
+button.on{background:#134e4a;border-color:#22a99a;color:#ccfbf1}
+.hint{font-size:12px;color:#94a3b8;text-align:center;max-width:760px}
+</style></head>
+<body>
+<div class="bar">
+  <div class="brand"><span class="dot"></span>TvRemote PC Hub</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <span class="pill" id="camPill">Camera: live</span>
+    <span class="pill" id="spkPill">Wi-Fi Speaker: idle</span>
+  </div>
+</div>
+<div class="stage" id="stage"><img id="feed" src="/video" alt="TvRemote Webcam"/></div>
+<div class="controls">
+  <button id="btnFlip" onclick="cmd('flip')">Flip camera</button>
+  <button id="btnRes" onclick="cmd('res')">Resolution: 720p</button>
+  <button id="btnTorch" onclick="cmd('torch')">Torch: off</button>
+  <button onclick="goFs()">Fullscreen</button>
+  <a class="btn" href="/snapshot" download="tvremote-snapshot.jpg">Save snapshot</a>
+</div>
+<div class="hint">OBS Virtual Camera: Add Media Source or Browser Source pointing to <code>/video</code>. For PC Speaker audio, double-click <code>tools/Start-TvRemote-PC.bat</code> on Windows (auto-discovers your phone).</div>
+<script>
+async function refresh(){
+  try{
+    const r = await fetch('/api/status'); if(!r.ok) return;
+    const s = await r.json();
+    document.getElementById('camPill').textContent = (s.front ? 'Front' : 'Back') + ' • ' + (s.hd720p ? '720p' : '480p') + ' • ' + s.viewers + ' viewer' + (s.viewers===1?'':'s');
+    document.getElementById('spkPill').textContent = s.speakerRunning ? 'Wi-Fi Speaker: listening' : 'Wi-Fi Speaker: off';
+    document.getElementById('btnRes').textContent = 'Resolution: ' + (s.hd720p ? '720p' : '480p');
+    document.getElementById('btnTorch').textContent = 'Torch: ' + (s.torch ? 'on' : 'off');
+    document.getElementById('btnTorch').className = s.torch ? 'on' : '';
+  }catch(_){}
+}
+async function cmd(action){
+  try{ await fetch('/api/cmd?action=' + encodeURIComponent(action), {method:'POST'}); setTimeout(refresh, 250); }catch(_){}
+}
+function goFs(){
+  const el = document.getElementById('feed');
+  if(el.requestFullscreen) el.requestFullscreen();
+}
+refresh(); setInterval(refresh, 3000);
+</script>
+</body></html>"""
     }
 
     private val running = AtomicBoolean(false)
@@ -119,6 +174,12 @@ img{max-width:100vw;max-height:100vh;object-fit:contain;border-radius:12px;box-s
             when {
                 path.startsWith("/video") -> streamVideo(socket, out)
                 path.startsWith("/snapshot") -> sendSnapshot(out)
+                path.startsWith("/api/status") -> sendJson(out, onStatusJson?.invoke() ?: defaultStatusJson())
+                path.startsWith("/api/cmd") -> {
+                    val action = path.substringAfter("action=", "").substringBefore("&")
+                    val json = onCommand?.invoke(action) ?: onStatusJson?.invoke() ?: defaultStatusJson()
+                    sendJson(out, json)
+                }
                 else -> sendHtml(out)
             }
         } catch (_: Exception) {
@@ -129,6 +190,21 @@ img{max-width:100vw;max-height:100vh;object-fit:contain;border-radius:12px;box-s
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun defaultStatusJson(): String =
+        "{\"viewers\":${viewers.get()},\"front\":false,\"hd720p\":true,\"torch\":false,\"speakerRunning\":false}"
+
+    private fun sendJson(out: OutputStream, json: String) {
+        val body = json.toByteArray(Charsets.UTF_8)
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/json; charset=utf-8\r\n" +
+            "Cache-Control: no-store\r\n" +
+            "Content-Length: ${body.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.write(body)
+        out.flush()
     }
 
     private fun sendHtml(out: OutputStream) {

@@ -2,9 +2,14 @@ package com.harold.tvremote
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URL
 
@@ -48,7 +53,8 @@ class PcToolsProtocolTest {
         assertTrue(frameHeader.contains("Content-Length: 1234\r\n\r\n"))
 
         val html = MjpegHttpServer.indexHtml()
-        assertTrue(html.contains("<img src=\"/video\""))
+        assertTrue(html.contains("src=\"/video\""))
+        assertTrue(html.contains("/api/cmd"))
     }
 
     @Test
@@ -103,5 +109,86 @@ class PcToolsProtocolTest {
         } finally {
             PcToolsState.localIp = prevIp
         }
+    }
+
+    @Test
+    fun discoveryResponderRepliesToUdpProbeOverLoopback() {
+        val freeUdpPort = DatagramSocket(0).use { it.localPort }
+        val responder = PcDiscoveryResponder(port = freeUdpPort) {
+            PcDiscoveryResponder.buildReplyJson(
+                deviceName = "Pixel \"Test\"",
+                webcamPort = 8080,
+                audioPort = 50005,
+                webcamRunning = true,
+                speakerRunning = true
+            )
+        }
+        assertTrue(responder.start())
+        try {
+            DatagramSocket().use { client ->
+                client.soTimeout = 3000
+                val probe = PcDiscoveryResponder.PROBE_PAYLOAD.toByteArray(Charsets.UTF_8)
+                client.send(DatagramPacket(probe, probe.size, InetAddress.getByName("127.0.0.1"), freeUdpPort))
+                val buf = ByteArray(512)
+                val resp = DatagramPacket(buf, buf.size)
+                client.receive(resp)
+                val json = String(resp.data, 0, resp.length, Charsets.UTF_8)
+                assertTrue(json.contains("\"app\":\"TvRemote\""))
+                assertTrue(json.contains("\"webcam\":8080"))
+                assertTrue(json.contains("\"audio\":50005"))
+                assertTrue(json.contains("\"webcamRunning\":true"))
+                assertTrue(json.contains("\"speakerRunning\":true"))
+            }
+        } finally {
+            responder.stop()
+        }
+    }
+
+    @Test
+    fun mjpegServerHandlesWebHubStatusAndCommands() {
+        val freePort = ServerSocket(0).use { it.localPort }
+        var front = false
+        val server = MjpegHttpServer(
+            port = freePort,
+            onStatusJson = { "{\"front\":$front,\"viewers\":0}" },
+            onCommand = { action ->
+                if (action == "flip") front = !front
+                "{\"front\":$front,\"viewers\":0}"
+            }
+        )
+        assertTrue(server.start())
+        try {
+            val statusConn = URL("http://127.0.0.1:$freePort/api/status").openConnection() as HttpURLConnection
+            assertEquals(200, statusConn.responseCode)
+            assertTrue(statusConn.inputStream.bufferedReader().readText().contains("\"front\":false"))
+            statusConn.disconnect()
+
+            val cmdConn = URL("http://127.0.0.1:$freePort/api/cmd?action=flip").openConnection() as HttpURLConnection
+            cmdConn.requestMethod = "POST"
+            assertEquals(200, cmdConn.responseCode)
+            assertTrue(cmdConn.inputStream.bufferedReader().readText().contains("\"front\":true"))
+            cmdConn.disconnect()
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun qrCodeEncodesLanUrlsWithSpecFormatAndFinders() {
+        assertEquals(0x77C4, QrCode.computeFormatBits(0b01, 0))
+
+        val v2 = QrCode.encode("http://192.168.1.42:8080")
+        assertNotNull(v2)
+        assertEquals(25, v2!!.size)
+        // Top-left finder corners and center must be dark; dark module at (size-8, 8) = (17, 8)
+        assertTrue(v2[0, 0])
+        assertTrue(v2[3, 3])
+        assertTrue(v2[17, 8])
+
+        val v3 = QrCode.encode("http://192.168.100.200:8080/video?stream=hd")
+        assertNotNull(v3)
+        assertEquals(29, v3!!.size)
+
+        assertNull(QrCode.encode("a".repeat(60)))
     }
 }
