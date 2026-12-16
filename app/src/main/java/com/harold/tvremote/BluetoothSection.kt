@@ -5,12 +5,16 @@ import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -18,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,7 +30,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.Row
 
 /** Pairing screen for Bluetooth keyboard mode: permission, discoverable, paired devices, connect. */
 @SuppressLint("MissingPermission")
@@ -86,34 +90,76 @@ fun BluetoothSection(vm: RemoteViewModel) {
         Key3D("Refresh paired devices", Modifier.fillMaxWidth()) { refresh++ }
     }
 
-    SectionCardPublic("Paired devices") {
-        if (devices.isEmpty()) {
-            Text("No paired devices to show yet.", color = TextDim, fontSize = 13.sp)
+    var pairedExpanded by rememberSaveable { mutableStateOf(false) }
+    val selectedDevice = devices.firstOrNull { it.address == vm.btAddress }
+
+    Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { pairedExpanded = !pairedExpanded },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Paired devices (${devices.size})",
+                    color = TextMain,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = when {
+                        selectedDevice != null && vm.connected -> "Connected: ${selectedDevice.name ?: selectedDevice.address}"
+                        selectedDevice != null -> "Selected: ${selectedDevice.name ?: selectedDevice.address}"
+                        devices.isEmpty() -> "No paired devices yet"
+                        pairedExpanded -> "Tap a device to connect"
+                        else -> "Tap Show to pick from ${devices.size} paired devices"
+                    },
+                    color = if (selectedDevice != null && vm.connected) Good else TextDim,
+                    fontSize = 12.sp
+                )
+            }
+            Key3D(
+                label = if (pairedExpanded) "Hide ▲" else "Show ▼",
+                modifier = Modifier.width(88.dp),
+                base = if (pairedExpanded) Accent else KeyBase,
+                faceHeight = 36.dp,
+                fontSize = 12.sp
+            ) { pairedExpanded = !pairedExpanded }
         }
-        devices.forEach { d ->
-            val selected = d.address == vm.btAddress
-            val rowShape = RoundedCornerShape(16.dp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(PanelElevated, rowShape)
-                    .border(1.dp, BorderSubtle, rowShape)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(d.name ?: d.address, color = TextMain, fontWeight = FontWeight.SemiBold)
-                    Text(d.address, color = TextDim, fontSize = 12.sp)
+
+        AnimatedVisibility(visible = pairedExpanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (devices.isEmpty()) {
+                    Text("No paired devices to show yet.", color = TextDim, fontSize = 13.sp)
                 }
-                Key3D(
-                    if (selected && vm.connected) "Connected" else "Connect",
-                    Modifier.padding(start = 8.dp).weight(1f),
-                    base = if (selected) Accent else KeyBase,
-                    faceHeight = 38.dp,
-                    fontSize = 13.sp
-                ) {
-                    vm.selectBluetoothDevice(d.address)
-                    vm.connect()
+                devices.forEach { d ->
+                    val selected = d.address == vm.btAddress
+                    val rowShape = RoundedCornerShape(16.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PanelElevated, rowShape)
+                            .border(1.dp, if (selected) Accent else BorderSubtle, rowShape)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(d.name ?: d.address, color = TextMain, fontWeight = FontWeight.SemiBold)
+                            Text(d.address, color = TextDim, fontSize = 12.sp)
+                        }
+                        Key3D(
+                            if (selected && vm.connected) "Connected" else "Connect",
+                            Modifier.padding(start = 8.dp).width(104.dp),
+                            base = if (selected) Accent else KeyBase,
+                            faceHeight = 38.dp,
+                            fontSize = 13.sp
+                        ) {
+                            vm.selectBluetoothDevice(d.address)
+                            vm.connect()
+                        }
+                    }
                 }
             }
         }
@@ -137,14 +183,9 @@ fun BluetoothSection(vm: RemoteViewModel) {
 
 @Composable
 fun SectionCardPublic(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    val cardShape = RoundedCornerShape(24.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Panel, cardShape)
-            .border(1.dp, BorderSubtle, cardShape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    Card3D(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 24.dp
     ) {
         Text(title, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         content()
