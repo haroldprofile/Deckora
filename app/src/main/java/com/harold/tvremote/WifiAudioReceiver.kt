@@ -42,6 +42,7 @@ class WifiAudioReceiver(
     private val onError: ((String) -> Unit)? = null
 ) {
     private val running = AtomicBoolean(false)
+    private val cleanedUp = AtomicBoolean(false)
     private val packetCount = AtomicLong(0L)
 
     @Volatile
@@ -50,10 +51,15 @@ class WifiAudioReceiver(
     @Volatile
     private var audioTrack: AudioTrack? = null
 
+    @Volatile
+    private var rxThread: Thread? = null
+
     val isRunning: Boolean get() = running.get()
+    val packetsReceived: Long get() = packetCount.get()
 
     fun start(): Boolean {
         if (!running.compareAndSet(false, true)) return true
+        cleanedUp.set(false)
         packetCount.set(0L)
         return try {
             val minBuf = AudioTrack.getMinBufferSize(
@@ -92,7 +98,7 @@ class WifiAudioReceiver(
             track.play()
             onStats?.invoke(0L, true)
 
-            thread(name = "wifi-audio-rx") {
+            rxThread = thread(name = "wifi-audio-rx") {
                 val buf = ByteArray(WifiAudioConfig.MAX_PACKET_BYTES)
                 val packet = DatagramPacket(buf, buf.size)
                 try {
@@ -108,7 +114,7 @@ class WifiAudioReceiver(
                                 }
                             }
                         } catch (_: java.net.SocketTimeoutException) {
-                            // Idle timeout; stay ready for incoming PC audio.
+                            // Idle timeout; stay ready for incoming PC or Phone 2 audio.
                         }
                     }
                 } catch (e: SocketException) {
@@ -116,6 +122,7 @@ class WifiAudioReceiver(
                 } catch (e: Exception) {
                     if (running.get()) onError?.invoke("Wi-Fi Speaker error: ${e.message}")
                 } finally {
+                    running.set(false)
                     cleanup()
                 }
             }
@@ -134,10 +141,19 @@ class WifiAudioReceiver(
             socket?.close()
         } catch (_: Exception) {
         }
+        val t = rxThread
+        rxThread = null
+        if (t != null && t !== Thread.currentThread()) {
+            try {
+                t.join(500)
+            } catch (_: InterruptedException) {
+            }
+        }
         cleanup()
     }
 
     private fun cleanup() {
+        if (!cleanedUp.compareAndSet(false, true)) return
         val sock = socket
         socket = null
         try {

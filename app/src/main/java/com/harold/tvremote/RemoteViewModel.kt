@@ -1,11 +1,14 @@
 package com.harold.tvremote
 
+import android.Manifest
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -88,6 +91,32 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     var wifiDirectState by mutableStateOf(WifiDirectState())
         private set
     private val wifiDirectManager = WifiDirectManager(application)
+
+    // ---- Phone 2 -> Phone 1 Audio Bridge (R2) ----
+    var audioBridgeRole by mutableStateOf(AudioBridgeRole.IDLE)
+        private set
+    var audioInputSource by mutableStateOf(AudioInputSource.MEDIA_SYSTEM)
+        private set
+    var audioTransport by mutableStateOf(AudioTransport.WIFI)
+        private set
+    var audioTargetIp by mutableStateOf("")
+        private set
+    var audioTargetPort by mutableStateOf(WifiAudioConfig.DEFAULT_PORT)
+        private set
+    var audioTargetBtAddress by mutableStateOf(store.btAddress)
+        private set
+    var bluetoothAudioSupport by mutableStateOf(BluetoothAudioSupport.inspect(application))
+        private set
+    var audioBridgeNotice by mutableStateOf("")
+        private set
+    val supportsPlaybackCapture: Boolean
+        get() = AudioCapturePolicy.supportsPlaybackCapture(Build.VERSION.SDK_INT)
+    val playbackCaptureStatus: PlaybackCaptureStatus
+        get() = if (!supportsPlaybackCapture) {
+            PlaybackCaptureStatus.REQUIRES_ANDROID_10
+        } else {
+            PcToolsState.playbackCaptureStatus
+        }
     /** Currently held HID modifier bitmask (CTRL/SHIFT/ALT/WIN) for latching modifier keys. */
     var activeModifierBits by mutableStateOf(0)
         private set
@@ -277,6 +306,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             mainHandler.post {
                 if (resolvedIp.isNotBlank()) {
                     updateWifiInputHost(resolvedIp)
+                    if (audioTransport == AudioTransport.WIFI_DIRECT && audioTargetIp.isBlank()) {
+                        audioTargetIp = resolvedIp
+                    }
                     if (connectionMode == ConnectionMode.WIFI_INPUT &&
                         wifiInputTransport == WifiInputTransport.WIFI_DIRECT
                     ) {
@@ -729,6 +761,209 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun disconnectWifiDirect() {
         wifiDirectManager.disconnect()
+    }
+
+    // ---- Phone 2 -> Phone 1 Audio Bridge (R2) ----
+
+    fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun refreshBluetoothAudioSupport() {
+        bluetoothAudioSupport = BluetoothAudioSupport.inspect(ctx)
+    }
+
+    fun selectAudioBridgeRole(role: AudioBridgeRole) {
+        if (role == audioBridgeRole) return
+        if (audioBridgeRole == AudioBridgeRole.SPEAKER_OUTPUT) {
+            stopPhone1Speaker()
+        } else if (audioBridgeRole == AudioBridgeRole.AUDIO_INPUT) {
+            stopPhone2AudioSender()
+        }
+        audioBridgeRole = role
+        audioBridgeNotice = ""
+        if (audioTransport == AudioTransport.BLUETOOTH) {
+            refreshBluetoothAudioSupport()
+        }
+    }
+
+    fun selectAudioInputSource(source: AudioInputSource) {
+        if (source == audioInputSource) return
+        if (PcToolsState.audioSenderRunning) {
+            // Release current AudioRecord / MediaProjection cleanly before switching source
+            PcWebcamService.stopAudioSender(ctx)
+        }
+        audioInputSource = source
+        PcToolsState.audioInputSource = source
+        audioBridgeNotice = when {
+            source == AudioInputSource.MEDIA_SYSTEM && !supportsPlaybackCapture ->
+                PlaybackCaptureStatus.REQUIRES_ANDROID_10.message
+            else -> ""
+        }
+        if (source == AudioInputSource.MEDIA_SYSTEM && supportsPlaybackCapture) {
+            PcToolsState.playbackCaptureStatus = AudioCapturePolicy.resolvePlaybackCaptureStatus(
+                sdkInt = Build.VERSION.SDK_INT,
+                hasRecordAudioPermission = hasRecordAudioPermission(),
+                hasProjectionToken = false
+            )
+        }
+    }
+
+    fun selectAudioTransport(transport: AudioTransport) {
+        if (transport == audioTransport) return
+        if (PcToolsState.audioSenderRunning) {
+            PcWebcamService.stopAudioSender(ctx)
+        }
+        if (PcToolsState.speakerRunning || PcToolsState.btSpeakerRunning) {
+            stopPhone1Speaker()
+        }
+        audioTransport = transport
+        PcToolsState.audioTransport = transport
+        audioBridgeNotice = ""
+        if (transport == AudioTransport.WIFI_DIRECT && audioTargetIp.isBlank()) {
+            val resolved = WifiDirectLogic.resolveTargetIp(
+                groupFormed = wifiDirectState.phase == WifiDirectPhase.CONNECTED,
+                isGroupOwner = wifiDirectState.isGroupOwner,
+                groupOwnerAddress = wifiDirectState.groupOwnerIp
+            )
+            if (!resolved.isNullOrBlank()) {
+                audioTargetIp = resolved
+            }
+        } else if (transport == AudioTransport.BLUETOOTH) {
+            refreshBluetoothAudioSupport()
+        }
+    }
+
+    fun updateAudioTargetIp(targetIp: String) {
+        audioTargetIp = targetIp
+        PcToolsState.audioTargetIp = targetIp.trim()
+        if (PcToolsState.audioSenderRunning && audioTransport != AudioTransport.BLUETOOTH) {
+            PcWebcamService.updateAudioSenderTarget(ctx, targetIp.trim(), audioTargetPort)
+        }
+    }
+
+    fun updateAudioTargetPort(port: Int) {
+        val safePort = port.coerceIn(1, 65535)
+        audioTargetPort = safePort
+        if (PcToolsState.audioSenderRunning && audioTransport != AudioTransport.BLUETOOTH) {
+            PcWebcamService.updateAudioSenderTarget(ctx, audioTargetIp.trim(), safePort)
+        }
+    }
+
+    fun updateAudioTargetBtAddress(address: String) {
+        audioTargetBtAddress = address
+        PcToolsState.audioTargetBtAddress = address.trim()
+    }
+
+    fun startPhone1Speaker() {
+        audioBridgeRole = AudioBridgeRole.SPEAKER_OUTPUT
+        audioBridgeNotice = ""
+        if (audioTransport == AudioTransport.BLUETOOTH) {
+            refreshBluetoothAudioSupport()
+            val err = BluetoothAudioSupport.validateForBridge(ctx)
+            if (err != null) {
+                audioBridgeNotice = err
+                return
+            }
+            PcWebcamService.stopAudioSender(ctx)
+            PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_STOP_SPEAKER)
+            PcWebcamService.startBtSpeaker(ctx)
+        } else {
+            PcWebcamService.stopBtSpeaker(ctx)
+            PcWebcamService.stopAudioSender(ctx)
+            PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_START_SPEAKER)
+        }
+    }
+
+    fun stopPhone1Speaker() {
+        PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_STOP_SPEAKER)
+        PcWebcamService.stopBtSpeaker(ctx)
+    }
+
+    fun startPhone2Mic() {
+        audioBridgeRole = AudioBridgeRole.AUDIO_INPUT
+        audioInputSource = AudioInputSource.MICROPHONE
+        if (!hasRecordAudioPermission()) {
+            PcToolsState.playbackCaptureStatus = PlaybackCaptureStatus.PERMISSION_NEEDED
+            audioBridgeNotice = "Allow Microphone (RECORD_AUDIO) permission first."
+            return
+        }
+        val targetIp = audioTargetIp.trim()
+        val btAddr = audioTargetBtAddress.trim()
+        if (audioTransport == AudioTransport.BLUETOOTH) {
+            val err = BluetoothAudioSupport.validateForBridge(ctx, btAddr)
+            if (err != null) {
+                audioBridgeNotice = err
+                return
+            }
+        } else if (targetIp.isEmpty()) {
+            audioBridgeNotice = "Choose or enter Phone 1's IP address first."
+            return
+        }
+        audioBridgeNotice = ""
+        PcWebcamService.startMicAudioSender(
+            context = ctx,
+            targetIp = targetIp,
+            targetPort = audioTargetPort,
+            transport = audioTransport,
+            targetBtAddress = btAddr
+        )
+    }
+
+    fun startAudioBridgeWithProjection(resultCode: Int, data: Intent) {
+        audioBridgeRole = AudioBridgeRole.AUDIO_INPUT
+        audioInputSource = AudioInputSource.MEDIA_SYSTEM
+        if (!supportsPlaybackCapture) {
+            PcToolsState.playbackCaptureStatus = PlaybackCaptureStatus.REQUIRES_ANDROID_10
+            audioBridgeNotice = PlaybackCaptureStatus.REQUIRES_ANDROID_10.message
+            return
+        }
+        if (!hasRecordAudioPermission()) {
+            PcToolsState.playbackCaptureStatus = PlaybackCaptureStatus.PERMISSION_DENIED
+            audioBridgeNotice = PlaybackCaptureStatus.PERMISSION_DENIED.message
+            return
+        }
+        val targetIp = audioTargetIp.trim()
+        val btAddr = audioTargetBtAddress.trim()
+        if (audioTransport == AudioTransport.BLUETOOTH) {
+            val err = BluetoothAudioSupport.validateForBridge(ctx, btAddr)
+            if (err != null) {
+                audioBridgeNotice = err
+                return
+            }
+        } else if (targetIp.isEmpty()) {
+            audioBridgeNotice = "Choose or enter Phone 1's IP address first."
+            return
+        }
+        audioBridgeNotice = ""
+        PcToolsState.playbackCaptureStatus = PlaybackCaptureStatus.READY
+        PcWebcamService.startPlaybackAudioSender(
+            context = ctx,
+            resultCode = resultCode,
+            data = data,
+            targetIp = targetIp,
+            targetPort = audioTargetPort,
+            transport = audioTransport,
+            targetBtAddress = btAddr
+        )
+    }
+
+    fun stopPhone2AudioSender() {
+        PcWebcamService.stopAudioSender(ctx)
+    }
+
+    fun onAudioPermissionDenied(forPlaybackCapture: Boolean) {
+        if (forPlaybackCapture) {
+            PcToolsState.playbackCaptureStatus = PlaybackCaptureStatus.PERMISSION_DENIED
+            audioBridgeNotice = PlaybackCaptureStatus.PERMISSION_DENIED.message
+        } else {
+            audioBridgeNotice = "Microphone permission is required to stream audio."
+        }
+    }
+
+    fun onProjectionConsentDenied() {
+        PcToolsState.playbackCaptureStatus = PlaybackCaptureStatus.PERMISSION_DENIED
+        audioBridgeNotice = PlaybackCaptureStatus.PERMISSION_DENIED.message
     }
 
     private fun connectWifiInput() {

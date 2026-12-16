@@ -28,6 +28,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
@@ -122,7 +124,7 @@
         <service
             android:name=".PcWebcamService"
             android:exported="false"
-            android:foregroundServiceType="camera|mediaPlayback|connectedDevice" />
+            android:foregroundServiceType="camera|mediaPlayback|connectedDevice|microphone|mediaProjection" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

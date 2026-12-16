@@ -4,9 +4,6 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
@@ -14,16 +11,25 @@ import kotlin.concurrent.thread
 /**
  * Android-to-Android Mic Intercom / Wireless Mic sender:
  * Captures 48 kHz 16-bit mono microphone audio via AudioRecord, duplicates to stereo PCM,
- * and streams 1440-byte UDP packets directly to another TvRemote phone running Wi-Fi Speaker.
+ * and streams to a selectable [AudioOutputSink] ([UdpAudioSink] over Wi-Fi / Wi-Fi Direct,
+ * or [BluetoothAudioSink] over Bluetooth RFCOMM).
  */
 class WifiAudioSender(
     private val targetIp: String,
     private val targetPort: Int = WifiAudioConfig.DEFAULT_PORT,
+    private val customSink: AudioOutputSink? = null,
     private val onStats: ((packets: Long, active: Boolean) -> Unit)? = null,
     private val onError: ((String) -> Unit)? = null
 ) {
+    constructor(
+        targetIp: String,
+        targetPort: Int = WifiAudioConfig.DEFAULT_PORT,
+        onStats: ((packets: Long, active: Boolean) -> Unit)? = null,
+        onError: ((String) -> Unit)? = null
+    ) : this(targetIp, targetPort, null, onStats, onError)
+
     companion object {
-        private const val MONO_CHUNK_BYTES = 720 // 360 mono frames -> 1440 stereo bytes (7.5 ms)
+        const val MONO_CHUNK_BYTES = 720 // 360 mono frames -> 1440 stereo bytes (7.5 ms)
 
         /** Converts 16-bit little-endian mono PCM bytes into interleaved stereo (L=R) PCM bytes. */
         fun monoToStereoPcm16(mono: ByteArray, length: Int = mono.size): ByteArray {
@@ -42,22 +48,48 @@ class WifiAudioSender(
             }
             return stereo
         }
+
+        /** Downmixes 16-bit little-endian interleaved stereo PCM bytes into mono PCM bytes (average of L and R). */
+        fun stereoToMonoPcm16(stereo: ByteArray, length: Int = stereo.size): ByteArray {
+            val aligned = WifiAudioConfig.alignedLength(length.coerceAtMost(stereo.size))
+            val mono = ByteArray(aligned / 2)
+            var i = 0
+            var o = 0
+            while (i + 3 < aligned) {
+                val l = ((stereo[i + 1].toInt() shl 8) or (stereo[i].toInt() and 0xFF))
+                val r = ((stereo[i + 3].toInt() shl 8) or (stereo[i + 2].toInt() and 0xFF))
+                val avg = (l + r) / 2
+                mono[o++] = (avg and 0xFF).toByte()
+                mono[o++] = ((avg shr 8) and 0xFF).toByte()
+                i += 4
+            }
+            return mono
+        }
     }
 
     private val running = AtomicBoolean(false)
+    private val cleanedUp = AtomicBoolean(false)
     private val packets = AtomicLong(0L)
 
     @Volatile
     private var recorder: AudioRecord? = null
 
     @Volatile
-    private var socket: DatagramSocket? = null
+    private var activeSink: AudioOutputSink? = null
+
+    @Volatile
+    private var txThread: Thread? = null
 
     val isRunning: Boolean get() = running.get()
+
+    fun updateTarget(ip: String, port: Int = WifiAudioConfig.DEFAULT_PORT) {
+        (activeSink as? UdpAudioSink)?.updateTarget(ip, port)
+    }
 
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
         if (!running.compareAndSet(false, true)) return true
+        cleanedUp.set(false)
         packets.set(0L)
         return try {
             val minBuf = AudioRecord.getMinBufferSize(
@@ -80,23 +112,22 @@ class WifiAudioSender(
                 return false
             }
 
-            val sock = DatagramSocket()
-            val addr = InetAddress.getByName(targetIp)
+            val sink = customSink ?: UdpAudioSink(targetIp, targetPort)
             recorder = rec
-            socket = sock
+            activeSink = sink
             rec.startRecording()
             onStats?.invoke(0L, true)
 
-            thread(name = "wifi-audio-tx") {
+            txThread = thread(name = "wifi-audio-tx") {
                 val monoBuf = ByteArray(MONO_CHUNK_BYTES)
                 try {
                     while (running.get()) {
                         val read = rec.read(monoBuf, 0, monoBuf.size)
-                        if (read >= 2) {
+                        if (read >= 2 && running.get()) {
                             val stereo = monoToStereoPcm16(monoBuf, read)
-                            sock.send(DatagramPacket(stereo, stereo.size, addr, targetPort))
+                            sink.writeStereoPcm16(stereo, stereo.size)
                             val count = packets.incrementAndGet()
-                            if (count % 40L == 1L) {
+                            if (count == 1L || count % 40L == 0L) {
                                 onStats?.invoke(count, true)
                             }
                         }
@@ -112,6 +143,7 @@ class WifiAudioSender(
             true
         } catch (e: Exception) {
             running.set(false)
+            stopInternal()
             onError?.invoke("Could not start Mic Intercom: ${e.message}")
             false
         }
@@ -119,16 +151,31 @@ class WifiAudioSender(
 
     fun stop() {
         running.set(false)
+        try {
+            recorder?.stop()
+        } catch (_: Exception) {
+        }
+        val t = txThread
+        txThread = null
+        if (t != null && t !== Thread.currentThread()) {
+            try {
+                t.join(500)
+            } catch (_: InterruptedException) {
+            }
+        }
         stopInternal()
     }
 
     private fun stopInternal() {
+        if (!cleanedUp.compareAndSet(false, true)) return
         running.set(false)
-        try { recorder?.stop() } catch (_: Exception) {}
-        try { recorder?.release() } catch (_: Exception) {}
+        val rec = recorder
         recorder = null
-        try { socket?.close() } catch (_: Exception) {}
-        socket = null
+        try { rec?.stop() } catch (_: Exception) {}
+        try { rec?.release() } catch (_: Exception) {}
+        val sink = activeSink
+        activeSink = null
+        try { sink?.close() } catch (_: Exception) {}
         onStats?.invoke(packets.get(), false)
     }
 }
