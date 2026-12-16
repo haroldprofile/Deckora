@@ -12,8 +12,9 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
- * Tiny embedded HTTP MJPEG server (zero external dependencies) for streaming
- * Android Camera2 frames to a PC browser, OBS Studio, or VLC over Wi-Fi.
+ * Tiny embedded HTTP MJPEG & PC Web Hub server (zero external dependencies) for streaming
+ * Android Camera2 frames to a PC/Android browser, OBS Studio, or VLC over Wi-Fi, plus
+ * serving a 1-click self-contained Windows PC Speaker launcher.
  */
 class MjpegHttpServer(
     val port: Int = DEFAULT_PORT,
@@ -73,8 +74,9 @@ button.on{background:#134e4a;border-color:#22a99a;color:#ccfbf1}
   <button id="btnTorch" onclick="cmd('torch')">Torch: off</button>
   <button onclick="goFs()">Fullscreen</button>
   <a class="btn" href="/snapshot" download="tvremote-snapshot.jpg">Save snapshot</a>
+  <a class="btn" href="/download/speaker.bat" download="TvRemote-Speaker.bat" style="border-color:#22a99a;background:#134e4a;color:#ccfbf1">Download 1-Click PC Speaker (.bat)</a>
 </div>
-<div class="hint">OBS Virtual Camera: Add Media Source or Browser Source pointing to <code>/video</code>. For PC Speaker audio, double-click <code>tools/Start-TvRemote-PC.bat</code> on Windows (auto-discovers your phone).</div>
+<div class="hint">OBS Virtual Camera: Add Media Source pointing to <code>/video</code>. For PC Speaker audio (no repo needed), click <strong>Download 1-Click PC Speaker (.bat)</strong> above and double-click it on Windows.</div>
 <script>
 async function refresh(){
   try{
@@ -97,6 +99,77 @@ function goFs(){
 refresh(); setInterval(refresh, 3000);
 </script>
 </body></html>"""
+
+        /** Self-contained Windows .bat that auto-installs pyaudiowpatch once, auto-discovers the phone, and streams PC audio. */
+        fun downloadableSpeakerBat(fallbackIp: String, audioPort: Int = WifiAudioConfig.DEFAULT_PORT): String {
+            val safeIp = fallbackIp.trim()
+            return buildString {
+                appendLine("@echo off")
+                appendLine("title TvRemote Wi-Fi Speaker")
+                appendLine("echo ============================================")
+                appendLine("echo   TvRemote 1-Click PC Speaker (Windows)")
+                appendLine("echo ============================================")
+                appendLine("where python >nul 2>nul")
+                appendLine("if errorlevel 1 (")
+                appendLine("  echo Python 3 is required. Download from https://www.python.org/downloads/")
+                appendLine("  pause & exit /b 1")
+                appendLine(")")
+                appendLine("python -c \"import pyaudiowpatch\" >nul 2>nul")
+                appendLine("if errorlevel 1 (")
+                appendLine("  echo First-time setup: installing pyaudiowpatch...")
+                appendLine("  python -m pip install --quiet pyaudiowpatch")
+                appendLine(")")
+                appendLine("powershell -NoProfile -Command \"@'")
+                appendLine("import json, socket, sys")
+                appendLine("import pyaudiowpatch as pyaudio")
+                appendLine("FALLBACK_IP = '$safeIp'")
+                appendLine("PORT = $audioPort")
+                appendLine("def find_phone():")
+                appendLine("    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)")
+                appendLine("    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)")
+                appendLine("    s.settimeout(1.2)")
+                appendLine("    try:")
+                appendLine("        for _ in range(3):")
+                appendLine("            try:")
+                appendLine("                s.sendto(b'TVREMOTE_DISCOVER', ('255.255.255.255', 50006))")
+                appendLine("                data, addr = s.recvfrom(1024)")
+                appendLine("                info = json.loads(data.decode('utf-8', 'ignore'))")
+                appendLine("                if info.get('app') == 'TvRemote':")
+                appendLine("                    return addr[0], int(info.get('audio', PORT))")
+                appendLine("            except Exception:")
+                appendLine("                pass")
+                appendLine("    finally:")
+                appendLine("        s.close()")
+                appendLine("    return (FALLBACK_IP, PORT) if FALLBACK_IP else (None, PORT)")
+                appendLine("ip, port = find_phone()")
+                appendLine("if not ip:")
+                appendLine("    print('No TvRemote phone found. Tap Start Wi-Fi Speaker on your phone first.')")
+                appendLine("    sys.exit(1)")
+                appendLine("p = pyaudio.PyAudio()")
+                appendLine("w = p.get_host_api_info_by_type(pyaudio.paWASAPI)")
+                appendLine("dev = p.get_device_info_by_index(w['defaultOutputDevice'])")
+                appendLine("if not dev.get('isLoopbackDevice', False):")
+                appendLine("    dev = next((d for d in p.get_loopback_device_info_generator() if dev['name'] in d['name']), None)")
+                appendLine("if not dev:")
+                appendLine("    print('No WASAPI loopback device found.')")
+                appendLine("    sys.exit(1)")
+                appendLine("rate = int(dev['defaultSampleRate'])")
+                appendLine("ch = min(int(dev['maxInputChannels']), 2)")
+                appendLine("print(f'Streaming PC audio -> {ip}:{port} (Ctrl+C to stop)')")
+                appendLine("sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)")
+                appendLine("st = p.open(format=pyaudio.paInt16, channels=ch, rate=rate, input=True, frames_per_buffer=360, input_device_index=dev['index'])")
+                appendLine("try:")
+                appendLine("    while True:")
+                appendLine("        sock.sendto(st.read(360, exception_on_overflow=False), (ip, port))")
+                appendLine("except KeyboardInterrupt:")
+                appendLine("    pass")
+                appendLine("finally:")
+                appendLine("    sock.close(); p.terminate()")
+                appendLine("'@ | Set-Content -Encoding UTF8 (Join-Path \$env:TEMP 'tvremote_speaker_sender.py')\"")
+                appendLine("python \"%TEMP%\\tvremote_speaker_sender.py\"")
+                appendLine("pause")
+            }.replace("\n", "\r\n")
+        }
     }
 
     private val running = AtomicBoolean(false)
@@ -165,7 +238,6 @@ refresh(); setInterval(refresh, 3000);
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             val requestLine = reader.readLine() ?: return
             val path = requestLine.split(" ").getOrNull(1) ?: "/"
-            // Drain HTTP headers
             while (true) {
                 val line = reader.readLine()
                 if (line.isNullOrEmpty()) break
@@ -174,6 +246,7 @@ refresh(); setInterval(refresh, 3000);
             when {
                 path.startsWith("/video") -> streamVideo(socket, out)
                 path.startsWith("/snapshot") -> sendSnapshot(out)
+                path.startsWith("/download/speaker.bat") -> sendSpeakerBat(out)
                 path.startsWith("/api/status") -> sendJson(out, onStatusJson?.invoke() ?: defaultStatusJson())
                 path.startsWith("/api/cmd") -> {
                     val action = path.substringAfter("action=", "").substringBefore("&")
@@ -200,6 +273,18 @@ refresh(); setInterval(refresh, 3000);
         val header = "HTTP/1.1 200 OK\r\n" +
             "Content-Type: application/json; charset=utf-8\r\n" +
             "Cache-Control: no-store\r\n" +
+            "Content-Length: ${body.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.write(body)
+        out.flush()
+    }
+
+    private fun sendSpeakerBat(out: OutputStream) {
+        val body = downloadableSpeakerBat(PcToolsState.localIp).toByteArray(Charsets.UTF_8)
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/octet-stream\r\n" +
+            "Content-Disposition: attachment; filename=\"TvRemote-Speaker.bat\"\r\n" +
             "Content-Length: ${body.size}\r\n" +
             "Connection: close\r\n\r\n"
         out.write(header.toByteArray(Charsets.US_ASCII))

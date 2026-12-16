@@ -301,13 +301,8 @@ class PcWebcamService : Service() {
         }
     }
 
-    private fun startWebcam() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            PcToolsState.statusMessage = "Allow Camera permission first."
-            return
-        }
-        if (PcToolsState.webcamRunning) return
-        acquireWakeLock()
+    private fun ensureHttpHubRunning(): Boolean {
+        if (mjpegServer?.isRunning == true) return true
         val server = MjpegHttpServer(
             port = MjpegHttpServer.DEFAULT_PORT,
             onViewersChanged = { PcToolsState.viewerCount = it },
@@ -315,10 +310,27 @@ class PcWebcamService : Service() {
             onStatusJson = { buildHubStatusJson() },
             onCommand = { handleHubCommand(it) }
         )
-        if (!server.start()) {
+        if (!server.start()) return false
+        mjpegServer = server
+        return true
+    }
+
+    private fun stopHttpHubIfUnused() {
+        if (!PcToolsState.webcamRunning && !PcToolsState.speakerRunning) {
+            mjpegServer?.stop()
+            mjpegServer = null
+            PcToolsState.viewerCount = 0
+        }
+    }
+
+    private fun startWebcam() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            PcToolsState.statusMessage = "Allow Camera permission first."
             return
         }
-        mjpegServer = server
+        if (PcToolsState.webcamRunning) return
+        acquireWakeLock()
+        if (!ensureHttpHubRunning()) return
         PcToolsState.webcamRunning = true
         PcToolsState.statusMessage = "Webcam streaming on ${PcToolsState.videoStreamUrl()}"
         promoteForeground()
@@ -439,15 +451,14 @@ class PcWebcamService : Service() {
 
     private fun stopWebcam() {
         closeCameraOnly()
-        mjpegServer?.stop()
-        mjpegServer = null
         PcToolsState.webcamRunning = false
-        PcToolsState.viewerCount = 0
+        stopHttpHubIfUnused()
     }
 
     private fun startSpeaker() {
         if (PcToolsState.speakerRunning) return
         acquireWakeLock()
+        ensureHttpHubRunning()
         val rx = WifiAudioReceiver(
             port = WifiAudioConfig.DEFAULT_PORT,
             onStats = { packets, active ->
@@ -468,6 +479,7 @@ class PcWebcamService : Service() {
         audioReceiver?.stop()
         audioReceiver = null
         PcToolsState.speakerRunning = false
+        stopHttpHubIfUnused()
     }
 
     private fun createNotificationChannel() {

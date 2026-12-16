@@ -6,6 +6,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
@@ -190,5 +192,72 @@ class PcToolsProtocolTest {
         assertEquals(29, v3!!.size)
 
         assertNull(QrCode.encode("a".repeat(60)))
+    }
+
+    @Test
+    fun mjpegServerServesDownloadableOneClickSpeakerBat() {
+        val freePort = ServerSocket(0).use { it.localPort }
+        val server = MjpegHttpServer(port = freePort)
+        assertTrue(server.start())
+        try {
+            val conn = URL("http://127.0.0.1:$freePort/download/speaker.bat").openConnection() as HttpURLConnection
+            conn.connectTimeout = 3000
+            conn.readTimeout = 3000
+            assertEquals(200, conn.responseCode)
+            val disp = conn.getHeaderField("Content-Disposition") ?: ""
+            assertTrue(disp.contains("TvRemote-Speaker.bat"))
+            val body = conn.inputStream.bufferedReader().readText()
+            assertTrue(body.contains("@echo off"))
+            assertTrue(body.contains("TVREMOTE_DISCOVER"))
+            assertTrue(body.contains("pyaudiowpatch"))
+            conn.disconnect()
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun scanPeersDiscoversResponderOverLoopback() {
+        val freeUdpPort = DatagramSocket(0).use { it.localPort }
+        val responder = PcDiscoveryResponder(port = freeUdpPort) {
+            PcDiscoveryResponder.buildReplyJson(
+                deviceName = "Bedroom Phone",
+                webcamPort = 8080,
+                audioPort = 50005,
+                webcamRunning = true,
+                speakerRunning = false
+            )
+        }
+        assertTrue(responder.start())
+        try {
+            val peers = PcDiscoveryResponder.scanPeers(
+                timeoutMs = 700,
+                targetHost = "127.0.0.1",
+                port = freeUdpPort
+            )
+            assertEquals(1, peers.size)
+            assertEquals("127.0.0.1", peers[0].ip)
+            assertEquals("Bedroom Phone", peers[0].name)
+            assertTrue(peers[0].webcamRunning)
+        } finally {
+            responder.stop()
+        }
+    }
+
+    @Test
+    fun wifiAudioSenderMonoToStereoDuplicatesSamples() {
+        val mono = byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55) // odd trailing byte ignored
+        val stereo = WifiAudioSender.monoToStereoPcm16(mono, mono.size)
+        assertArrayEquals(
+            byteArrayOf(0x11, 0x22, 0x11, 0x22, 0x33, 0x44, 0x33, 0x44),
+            stereo
+        )
+    }
+
+    @Test
+    fun mjpegViewerParsesMultipartContentLength() {
+        val raw = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 4321\r\n\r\nBODY"
+        val stream = BufferedInputStream(ByteArrayInputStream(raw.toByteArray(Charsets.US_ASCII)))
+        assertEquals(4321, readNextPartContentLength(stream))
     }
 }
