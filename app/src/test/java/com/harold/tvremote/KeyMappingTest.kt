@@ -102,6 +102,8 @@ class KeyMappingTest {
         assertEquals(HidAction.Keyboard(0x19, HidKeyMap.CTRL), HidKeyMap.forPcKey(PcKey.CTRL_V))
         assertEquals(HidAction.Keyboard(0x2B, HidKeyMap.ALT), HidKeyMap.forPcKey(PcKey.ALT_TAB))
         assertEquals(HidAction.Keyboard(0x00, HidKeyMap.META), HidKeyMap.forPcKey(PcKey.WIN))
+        assertEquals(HidAction.Keyboard(0x39, 0), HidKeyMap.forPcKey(PcKey.CAPS_LOCK))
+        assertEquals(HidAction.Keyboard(0x65, 0), HidKeyMap.forPcKey(PcKey.MENU_KEY))
 
         val r = HidKeyMap.mouseReport(HidKeyMap.MOUSE_LEFT or HidKeyMap.MOUSE_RIGHT, 300, -300, 150)
         assertEquals(4, r.size)

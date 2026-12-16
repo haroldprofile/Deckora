@@ -44,7 +44,9 @@ enum class PcKey(val label: String) {
     F9("F9"),
     F10("F10"),
     F11("F11"),
-    F12("F12")
+    F12("F12"),
+    CAPS_LOCK("Caps"),
+    MENU_KEY("Menu")
 }
 
 /** Maps keys and characters to USB HID usages. Pure logic, no Bluetooth calls. */
@@ -124,6 +126,8 @@ object HidKeyMap {
         PcKey.F10 -> HidAction.Keyboard(0x43)
         PcKey.F11 -> HidAction.Keyboard(0x44)
         PcKey.F12 -> HidAction.Keyboard(0x45)
+        PcKey.CAPS_LOCK -> HidAction.Keyboard(0x39)
+        PcKey.MENU_KEY -> HidAction.Keyboard(0x65)
     }
 
     /** Builds a 4-byte HID mouse report: [buttons, dx, dy, wheel]. */
