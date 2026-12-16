@@ -1,5 +1,6 @@
 package com.harold.tvremote
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,11 +21,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,71 +36,112 @@ import kotlin.math.roundToInt
 
 @Composable
 fun TouchpadTab(vm: RemoteViewModel) {
-    var cursorMode by remember { mutableStateOf(true) }
+    TouchpadSurfaceLayout(vm = vm, fullScreen = false)
+}
+
+/** Full-screen Mouse / Touchpad mode with guaranteed-visible Left/Middle/Right click & Volume controls. */
+@Composable
+fun FullScreenTouchpad(vm: RemoteViewModel) {
+    TouchpadSurfaceLayout(vm = vm, fullScreen = true)
+}
+
+@Composable
+private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
+    var cursorMode by rememberSaveable { mutableStateOf(true) }
+    var showTuning by rememberSaveable { mutableStateOf(false) }
     val isBluetooth = vm.connectionMode == ConnectionMode.BLUETOOTH
-    val padShape = RoundedCornerShape(28.dp)
+    val padShape = RoundedCornerShape(if (fullScreen) 22.dp else 28.dp)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(
+                horizontal = if (fullScreen) 12.dp else 18.dp,
+                vertical = if (fullScreen) 8.dp else 4.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(if (fullScreen) 8.dp else 10.dp)
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // ----- Top action bar: Mode toggle + Full screen toggle (+ tuning toggle in BT) -----
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (fullScreen) {
+                Key3D(
+                    label = "← Exit",
+                    modifier = Modifier.width(84.dp),
+                    base = Danger,
+                    faceHeight = 40.dp,
+                    fontSize = 12.sp
+                ) { vm.setFullScreen(FullScreenMode.NONE) }
+            }
             Key3D(
-                if (isBluetooth) "PC Mouse / Pad" else "Cursor",
+                if (isBluetooth) "PC Mouse" else "Cursor",
                 Modifier.weight(1f),
                 base = if (cursorMode) Accent else KeyBase,
-                faceHeight = 44.dp,
-                fontSize = 14.sp
+                faceHeight = 40.dp,
+                fontSize = 13.sp
             ) { cursorMode = true }
             Key3D(
                 "Swipe keys",
                 Modifier.weight(1f),
                 base = if (cursorMode) KeyBase else Accent,
-                faceHeight = 44.dp,
-                fontSize = 14.sp
+                faceHeight = 40.dp,
+                fontSize = 13.sp
             ) { cursorMode = false }
+            if (isBluetooth) {
+                Key3D(
+                    if (showTuning) "DPI ▲" else "DPI ▼",
+                    Modifier.width(72.dp),
+                    base = if (showTuning || vm.dragLock) Accent else KeyBase,
+                    faceHeight = 40.dp,
+                    fontSize = 12.sp
+                ) { showTuning = !showTuning }
+            }
+            if (!fullScreen) {
+                Key3D(
+                    label = "Full",
+                    modifier = Modifier.width(64.dp),
+                    base = Accent,
+                    faceHeight = 40.dp,
+                    fontSize = 12.sp
+                ) { vm.setFullScreen(FullScreenMode.TOUCHPAD) }
+            }
         }
 
+        // Collapsible DPI & Drag Lock panel so it never crowds out the click & volume rows
         if (isBluetooth) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Panel, RoundedCornerShape(20.dp))
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(20.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("DPI sensitivity", color = TextMain, fontSize = 14.sp)
-                    Slider(
-                        value = vm.dpi,
-                        onValueChange = { vm.dpi = it },
-                        valueRange = 0.5f..3.0f,
-                        onValueChangeFinished = { },
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text("${(vm.dpi * 100).roundToInt()}%", color = TextDim, fontSize = 13.sp, modifier = Modifier.width(32.dp))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Drag lock (hold left button while moving)", color = TextDim, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = vm.dragLock, onCheckedChange = { vm.toggleDragLock() })
+            AnimatedVisibility(visible = showTuning) {
+                Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("DPI", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Slider(
+                            value = vm.dpi,
+                            onValueChange = { vm.dpi = it },
+                            valueRange = 0.5f..3.0f,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text("${(vm.dpi * 100).roundToInt()}%", color = TextDim, fontSize = 12.sp)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Drag lock (hold left click while moving)", color = TextDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = vm.dragLock, onCheckedChange = { vm.toggleDragLock() })
+                    }
                 }
             }
         }
 
+        // ----- Flexible 3D Trackpad surface (weight(1f) ONLY — never fixed height!) -----
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .height(420.dp)
                 .background(Brush.verticalGradient(listOf(PanelElevated, Panel)), padShape)
-                .border(1.dp, BorderSubtle, padShape)
+                .border(1.5.dp, if (vm.dragLock) Accent else BorderSubtle, padShape)
                 .pointerInput(cursorMode, isBluetooth) {
                     val keyStep = 28.dp.toPx()
                     val scrollStep = 18.dp.toPx()
@@ -151,8 +194,8 @@ fun TouchpadTab(vm: RemoteViewModel) {
                                 if (moved && (dx != 0f || dy != 0f)) {
                                     primary.consume()
                                     if (cursorMode) {
-                                        val ix = (dx * 1.5f).roundToInt()
-                                        val iy = (dy * 1.5f).roundToInt()
+                                        val ix = (dx * vm.dpi).roundToInt()
+                                        val iy = (dy * vm.dpi).roundToInt()
                                         if (ix != 0 || iy != 0) {
                                             if (vm.dragLock) {
                                                 vm.mouseDrag(HidKeyMap.MOUSE_LEFT, ix, iy)
@@ -200,41 +243,58 @@ fun TouchpadTab(vm: RemoteViewModel) {
                         "Swipe to move the highlight\nTap for OK, hold for Back"
                 },
                 color = TextDim,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 textAlign = TextAlign.Center
             )
         }
 
-        if (cursorMode && isBluetooth) {
+        // ----- Always-visible Left / Middle / Right click + Scroll dock (compact in full screen) -----
+        if (cursorMode) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Key3D("Left click", Modifier.weight(1.2f), faceHeight = 44.dp, fontSize = 13.sp) {
-                    vm.mouseClick(HidKeyMap.MOUSE_LEFT)
+                Key3D(
+                    "Left click",
+                    Modifier.weight(1.2f),
+                    faceHeight = if (fullScreen) 40.dp else 44.dp,
+                    fontSize = 13.sp
+                ) {
+                    if (isBluetooth) vm.mouseClick(HidKeyMap.MOUSE_LEFT) else vm.key(RemoteKey.OK)
                 }
-                Key3D("Middle", Modifier.weight(0.8f), faceHeight = 44.dp, fontSize = 13.sp) {
-                    vm.mouseClick(HidKeyMap.MOUSE_MIDDLE)
+                Key3D(
+                    "Middle",
+                    Modifier.weight(0.85f),
+                    faceHeight = if (fullScreen) 40.dp else 44.dp,
+                    fontSize = 13.sp
+                ) {
+                    if (isBluetooth) vm.mouseClick(HidKeyMap.MOUSE_MIDDLE) else vm.key(RemoteKey.MENU)
                 }
-                Key3D("Right click", Modifier.weight(1.2f), faceHeight = 44.dp, fontSize = 13.sp) {
-                    vm.mouseClick(HidKeyMap.MOUSE_RIGHT)
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Key3D("Scroll ▲", Modifier.weight(1f), faceHeight = 42.dp, fontSize = 13.sp) {
-                    vm.mouseScroll(2)
-                }
-                Key3D("Scroll ▼", Modifier.weight(1f), faceHeight = 42.dp, fontSize = 13.sp) {
-                    vm.mouseScroll(-2)
+                Key3D(
+                    "Right click",
+                    Modifier.weight(1.2f),
+                    faceHeight = if (fullScreen) 40.dp else 44.dp,
+                    fontSize = 13.sp
+                ) {
+                    if (isBluetooth) vm.mouseClick(HidKeyMap.MOUSE_RIGHT) else vm.key(RemoteKey.BACK)
                 }
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Key3D("Vol −", Modifier.weight(1f), faceHeight = 46.dp, fontSize = 14.sp) {
+        // ----- Always-visible Volume & Scroll bar -----
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (cursorMode && isBluetooth) {
+                Key3D("Scr ▲", Modifier.weight(0.85f), faceHeight = 40.dp, fontSize = 12.sp) {
+                    vm.mouseScroll(2)
+                }
+                Key3D("Scr ▼", Modifier.weight(0.85f), faceHeight = 40.dp, fontSize = 12.sp) {
+                    vm.mouseScroll(-2)
+                }
+            }
+            Key3D("Vol −", Modifier.weight(1f), faceHeight = 40.dp, fontSize = 13.sp) {
                 vm.key(RemoteKey.VOL_DOWN)
             }
-            Key3D("Mute", Modifier.weight(1f), faceHeight = 46.dp, fontSize = 14.sp) {
+            Key3D("Mute", Modifier.weight(0.9f), faceHeight = 40.dp, fontSize = 13.sp) {
                 vm.key(RemoteKey.MUTE)
             }
-            Key3D("Vol +", Modifier.weight(1f), faceHeight = 46.dp, fontSize = 14.sp) {
+            Key3D("Vol +", Modifier.weight(1f), faceHeight = 40.dp, fontSize = 13.sp) {
                 vm.key(RemoteKey.VOL_UP)
             }
         }

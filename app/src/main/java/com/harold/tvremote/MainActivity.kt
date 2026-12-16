@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,8 +60,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
@@ -78,19 +81,10 @@ class MainActivity : ComponentActivity() {
                 val view = LocalView.current
                 val statusBarColor = BgTop.toArgb()
                 val navBarColor = Panel.toArgb()
-                val rotate180 = vm.rotateUi180
                 if (!view.isInEditMode) {
                     SideEffect {
                         val activity = view.context as? Activity
                         if (activity != null) {
-                            val targetOrientation = if (rotate180) {
-                                ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
-                            } else {
-                                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                            }
-                            if (activity.requestedOrientation != targetOrientation) {
-                                activity.requestedOrientation = targetOrientation
-                            }
                             val window = activity.window
                             window.statusBarColor = statusBarColor
                             window.navigationBarColor = navBarColor
@@ -121,12 +115,14 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
     var tab by rememberSaveable { mutableStateOf(0) }
     val view = LocalView.current
 
-    // No forced landscape — let the device rotate naturally (portrait on phones).
-    // Reverse 180° when forceRotate180 (widget) or rotateUi180 (IR dongle) is set.
+    val isFullScreen = vm.fullScreenMode != FullScreenMode.NONE
+
     SideEffect {
         val activity = view.context as? Activity
         if (activity == null) return@SideEffect
         val targetOrientation = when {
+            vm.fullScreenMode == FullScreenMode.KEYBOARD -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            vm.fullScreenMode == FullScreenMode.TOUCHPAD -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             vm.forceRotate180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
             vm.rotateUi180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
             else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -135,11 +131,16 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
             activity.requestedOrientation = targetOrientation
         }
         val controller = WindowCompat.getInsetsController(activity.window, view)
-        controller.show(WindowInsetsCompat.Type.statusBars())
-        controller.show(WindowInsetsCompat.Type.systemBars())
+        if (isFullScreen) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
-        CompositionLocalProvider(LocalRotateUi180 provides vm.rotateUi180) {
+        CompositionLocalProvider(LocalRotateUi180 provides false) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -148,29 +149,30 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                 Scaffold(
                     containerColor = Color.Transparent,
                     topBar = {
-                        Column {
-                            StatusBar(vm)
-                            if (vm.notice.isNotEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 18.dp, vertical = 2.dp)
-                                        .background(PanelElevated, RoundedCornerShape(14.dp))
-                                        .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = vm.notice,
-                                        color = Warn,
-                                        fontSize = 13.sp
-                                    )
+                        if (!isFullScreen) {
+                            Column {
+                                StatusBar(vm)
+                                if (vm.notice.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 18.dp, vertical = 2.dp)
+                                            .background(PanelElevated, RoundedCornerShape(14.dp))
+                                            .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = vm.notice,
+                                            color = Warn,
+                                            fontSize = 13.sp
+                                        )
+                                    }
                                 }
                             }
-
                         }
                     },
                     bottomBar = {
-                        if (vm.irSetupState == null) {
+                        if (!isFullScreen && vm.irSetupState == null) {
                             Column {
                                 HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
                                 NavigationBar(containerColor = Panel) {
@@ -204,11 +206,15 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                     }
                 ) { padding ->
                     if (vm.showPairing) PairingDialog(vm)
+                    if (vm.showUpdateModal && (vm.updateInfo != null || vm.updatingApp)) {
+                        UpdateModalDialog(vm)
+                    }
                     Box(modifier = Modifier.padding(padding).fillMaxSize()) {
-                        if (vm.irSetupState != null) {
-                            IrSetupScreen(vm)
-                        } else {
-                            when (tab) {
+                        when {
+                            vm.fullScreenMode == FullScreenMode.KEYBOARD -> FullScreenKeyboardJoystick(vm)
+                            vm.fullScreenMode == FullScreenMode.TOUCHPAD -> FullScreenTouchpad(vm)
+                            vm.irSetupState != null -> IrSetupScreen(vm)
+                            else -> when (tab) {
                                 0 -> RemoteTab(vm)
                                 1 -> MyDevicePanel(vm)
                                 2 -> TouchpadTab(vm)
@@ -220,6 +226,87 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                 }
             }
         }
+}
+
+@Composable
+fun UpdateModalDialog(vm: RemoteViewModel) {
+    val info = vm.updateInfo
+    val locked = vm.updatingApp
+    AlertDialog(
+        onDismissRequest = { if (!locked) vm.dismissUpdateModal() },
+        properties = DialogProperties(
+            dismissOnBackPress = !locked,
+            dismissOnClickOutside = !locked
+        ),
+        containerColor = PanelElevated,
+        shape = RoundedCornerShape(26.dp),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = if (locked) "Updating TV Remote" else "Update available",
+                    color = TextMain,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp
+                )
+                if (info != null) {
+                    Badge3D(text = "v${info.version}", tone = Accent)
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (locked) {
+                    UpdateProgressIndicator(vm.updateText)
+                    Text(
+                        text = "Please wait while the update downloads. This window stays locked until the installer opens.",
+                        color = TextDim,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    Text(
+                        text = "Version ${info?.version.orEmpty()} is ready to install (you have ${vm.currentVersion()}).",
+                        color = TextMain,
+                        fontSize = 14.sp
+                    )
+                    if (!info?.notes.isNullOrBlank()) {
+                        Text(
+                            text = info!!.notes.take(400),
+                            color = TextDim,
+                            fontSize = 12.sp
+                        )
+                    }
+                    if (vm.updateText.startsWith("Update failed") || vm.updateText.startsWith("Allow installs")) {
+                        Text(
+                            text = vm.updateText,
+                            color = Warn,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!locked && info != null) {
+                Key3D(
+                    label = "Update now",
+                    modifier = Modifier.width(132.dp),
+                    base = Accent,
+                    faceHeight = 42.dp,
+                    fontSize = 14.sp
+                ) { vm.installUpdate() }
+            }
+        },
+        dismissButton = {
+            if (!locked) {
+                TextButton(onClick = { vm.dismissUpdateModal() }) {
+                    Text("Later", color = TextDim)
+                }
+            }
+        }
+    )
 }
 
 @Composable

@@ -18,6 +18,12 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
+enum class FullScreenMode {
+    NONE,
+    KEYBOARD,
+    TOUCHPAD
+}
+
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
 
     private val ctx: Application = application
@@ -40,6 +46,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     var updateText by mutableStateOf("")
         private set
     var busy by mutableStateOf(false)
+        private set
+    var showUpdateModal by mutableStateOf(false)
+        private set
+    var updatingApp by mutableStateOf(false)
+        private set
+    var fullScreenMode by mutableStateOf(FullScreenMode.NONE)
         private set
     var brand by mutableStateOf(store.brand)
         private set
@@ -1197,6 +1209,16 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         "0"
     }
 
+    fun setFullScreen(mode: FullScreenMode) {
+        fullScreenMode = mode
+    }
+
+    fun dismissUpdateModal() {
+        if (!updatingApp) {
+            showUpdateModal = false
+        }
+    }
+
     fun checkUpdate() {
         busy = true
         updateText = "Checking for updates..."
@@ -1210,6 +1232,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 } else if (Updater.isNewer(info.version, current)) {
                     updateInfo = info
                     updateText = "Version ${info.version} is available. You have $current."
+                    showUpdateModal = true
                 } else {
                     updateInfo = null
                     updateText = "You are up to date ($current)."
@@ -1223,6 +1246,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun installUpdate() {
         val info = updateInfo ?: return
+        showUpdateModal = true
+        updatingApp = true
         busy = true
         updateText = "Downloading ${info.version}..."
         thread {
@@ -1236,8 +1261,10 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } catch (e: Exception) {
                 updateText = "Update failed: ${e.message}"
+            } finally {
+                updatingApp = false
+                busy = false
             }
-            busy = false
         }
     }
 
