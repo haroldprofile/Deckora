@@ -553,7 +553,7 @@ def _create_pynput_backend():
         def send_text(self, text: str, modifiers: int = 0):
             if not text:
                 return
-            mods = mod_keys(modifiers)
+            mods = mod_keys(modifiers & ~MOD_SHIFT)
             if mods:
                 for m in mods:
                     kb.press(m)
@@ -583,29 +583,36 @@ def create_backend(dry_run: bool = False):
     return _create_pynput_backend()
 
 
+def _safe_int(val, default: int = 0) -> int:
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
 def dispatch_input_message(msg: dict, backend):
     msg_type = msg.get("type", "")
     if msg_type == "mouse_move":
-        backend.move_mouse(int(msg.get("dx", 0)), int(msg.get("dy", 0)))
+        backend.move_mouse(_safe_int(msg.get("dx"), 0), _safe_int(msg.get("dy"), 0))
     elif msg_type == "mouse_click":
-        backend.mouse_click(int(msg.get("buttons", MOUSE_LEFT)))
+        backend.mouse_click(_safe_int(msg.get("buttons"), MOUSE_LEFT))
     elif msg_type == "mouse_down":
-        backend.mouse_down(int(msg.get("buttons", MOUSE_LEFT)))
+        backend.mouse_down(_safe_int(msg.get("buttons"), MOUSE_LEFT))
     elif msg_type == "mouse_up":
-        backend.mouse_up(int(msg.get("buttons", 0)))
+        backend.mouse_up(_safe_int(msg.get("buttons"), 0))
     elif msg_type == "mouse_drag":
-        backend.move_mouse(int(msg.get("dx", 0)), int(msg.get("dy", 0)))
+        backend.move_mouse(_safe_int(msg.get("dx"), 0), _safe_int(msg.get("dy"), 0))
     elif msg_type == "mouse_scroll":
-        backend.mouse_scroll(int(msg.get("delta", 0)))
+        backend.mouse_scroll(_safe_int(msg.get("delta"), 0))
     elif msg_type == "combo":
-        backend.send_combo(int(msg.get("modifiers", 0)), int(msg.get("usage", 0)))
+        backend.send_combo(_safe_int(msg.get("modifiers"), 0), _safe_int(msg.get("usage"), 0))
     elif msg_type == "key_down":
-        backend.key_down(int(msg.get("modifiers", 0)), int(msg.get("usage", 0)))
+        backend.key_down(_safe_int(msg.get("modifiers"), 0), _safe_int(msg.get("usage"), 0))
     elif msg_type == "release_all":
         backend.release_all()
     elif msg_type == "char":
         ch = str(msg.get("char", ""))
-        mods = int(msg.get("modifiers", 0))
+        mods = _safe_int(msg.get("modifiers"), 0)
         if ch:
             backend.send_text(ch, mods)
     elif msg_type == "text":
@@ -727,7 +734,7 @@ class PcInputReceiverServer:
                 self._send_ack(client, False, "Malformed handshake")
                 return
 
-            if hello.get("type") != "hello":
+            if not isinstance(hello, dict) or hello.get("type") != "hello":
                 self._send_ack(client, False, "Expected hello")
                 return
 
@@ -748,6 +755,8 @@ class PcInputReceiverServer:
                     msg = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if not isinstance(msg, dict):
+                    continue
                 if msg.get("type") == "ping":
                     client.sendall((json.dumps({"type": "pong"}) + "\n").encode("utf-8"))
                     continue
@@ -755,6 +764,14 @@ class PcInputReceiverServer:
         except OSError:
             pass
         finally:
+            try:
+                self.backend.release_all()
+            except Exception:
+                pass
+            try:
+                self.backend.mouse_up(0)
+            except Exception:
+                pass
             try:
                 client.close()
             except OSError:

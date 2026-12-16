@@ -7,8 +7,10 @@ import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * TCP NDJSON client for controlling a PC (Windows/macOS/Linux companion) or another Android
@@ -39,6 +41,9 @@ class WifiInputController(
         private set
 
     private val writeExecutor = Executors.newSingleThreadExecutor()
+    private val resourceLock = Any()
+
+    @Volatile
     private var heartbeatExecutor: ScheduledExecutorService? = null
 
     @Volatile
@@ -47,8 +52,7 @@ class WifiInputController(
     @Volatile
     private var writer: BufferedWriter? = null
 
-    @Volatile
-    private var linked = false
+    private val linked = AtomicBoolean(false)
 
     @Volatile
     private var closed = false
@@ -86,6 +90,10 @@ class WifiInputController(
                 out.flush()
 
                 val ackLine = inp.readLine()
+                if (closed) {
+                    closeResources()
+                    return@execute
+                }
                 val ack = WifiInputProtocol.parse(ackLine) as? WifiInputMessage.HelloAck
                 if (ack == null || !ack.ok) {
                     val err = ack?.error?.takeIf { it.isNotBlank() }
@@ -98,11 +106,17 @@ class WifiInputController(
                     return@execute
                 }
 
-                connectedHostName = ack.name
-                connectedPlatform = ack.platform
-                linked = true
+                synchronized(resourceLock) {
+                    if (closed) {
+                        closeResources()
+                        return@execute
+                    }
+                    connectedHostName = ack.name
+                    connectedPlatform = ack.platform
+                    linked.set(true)
+                    startHeartbeat()
+                }
                 onStatus?.invoke("Paired")
-                startHeartbeat()
                 startReaderThread(inp)
             } catch (e: Exception) {
                 closeResources()
@@ -116,20 +130,23 @@ class WifiInputController(
     }
 
     private fun startHeartbeat() {
-        heartbeatExecutor?.shutdownNow()
-        val sched = Executors.newSingleThreadScheduledExecutor()
-        heartbeatExecutor = sched
-        sched.scheduleAtFixedRate({
-            if (linked && !closed) {
-                enqueueMessage(WifiInputMessage.Ping)
-            }
-        }, WifiInputConfig.HEARTBEAT_INTERVAL_MS, WifiInputConfig.HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS)
+        synchronized(resourceLock) {
+            if (closed) return
+            heartbeatExecutor?.shutdownNow()
+            val sched = Executors.newSingleThreadScheduledExecutor()
+            heartbeatExecutor = sched
+            sched.scheduleAtFixedRate({
+                if (linked.get() && !closed) {
+                    enqueueMessage(WifiInputMessage.Ping)
+                }
+            }, WifiInputConfig.HEARTBEAT_INTERVAL_MS, WifiInputConfig.HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS)
+        }
     }
 
     private fun startReaderThread(reader: BufferedReader) {
         val t = Thread({
             try {
-                while (!closed && linked) {
+                while (!closed && linked.get()) {
                     val line = try {
                         reader.readLine()
                     } catch (_: java.net.SocketTimeoutException) {
@@ -140,12 +157,11 @@ class WifiInputController(
                 }
             } catch (_: Exception) {
             } finally {
-                val wasLinked = linked
-                linked = false
+                val wasLinked = linked.compareAndSet(true, false)
                 closeResources()
                 if (!closed && wasLinked) {
-                    onStatus?.invoke("Disconnected")
                     onNotice?.invoke("Wi-Fi Input connection closed.")
+                    onStatus?.invoke("Disconnected")
                 }
             }
         }, "wifi-input-reader")
@@ -154,25 +170,29 @@ class WifiInputController(
     }
 
     private fun notConnected(): SendResult.NotSupported? =
-        if (linked) null else SendResult.NotSupported("Not connected over Wi-Fi Input yet.")
+        if (linked.get()) null else SendResult.NotSupported("Not connected over Wi-Fi Input yet.")
 
     private fun enqueueMessage(message: WifiInputMessage) {
+        if (closed || !linked.get() || writeExecutor.isShutdown) return
         val line = WifiInputProtocol.encodeLine(message)
-        writeExecutor.execute {
-            if (!linked || closed) return@execute
-            try {
-                val w = writer ?: return@execute
-                w.write(line)
-                w.flush()
-            } catch (e: Exception) {
-                val wasLinked = linked
-                linked = false
-                closeResources()
-                if (!closed && wasLinked) {
-                    onStatus?.invoke("Disconnected")
-                    onNotice?.invoke("Wi-Fi Input write failed: ${e.message ?: "disconnected"}")
+        try {
+            writeExecutor.execute {
+                if (!linked.get() || closed) return@execute
+                try {
+                    val w = writer ?: return@execute
+                    w.write(line)
+                    w.flush()
+                } catch (e: Exception) {
+                    val wasLinked = linked.compareAndSet(true, false)
+                    closeResources()
+                    if (!closed && wasLinked) {
+                        onNotice?.invoke("Wi-Fi Input write failed: ${e.message ?: "disconnected"}")
+                        onStatus?.invoke("Disconnected")
+                    }
                 }
             }
+        } catch (_: RejectedExecutionException) {
+            // Concurrent close() shut down writeExecutor
         }
     }
 
@@ -222,12 +242,12 @@ class WifiInputController(
     }
 
     override fun pressKey(modifier: Int, usage: Int) {
-        if (!linked) return
+        if (!linked.get()) return
         enqueueMessage(WifiInputMessage.KeyDown(modifier, usage))
     }
 
     override fun releaseKeys() {
-        if (!linked) return
+        if (!linked.get()) return
         enqueueMessage(WifiInputMessage.ReleaseAll)
     }
 
@@ -245,17 +265,17 @@ class WifiInputController(
     }
 
     override fun mouseDown(buttonMask: Int) {
-        if (!linked) return
+        if (!linked.get()) return
         enqueueMessage(WifiInputMessage.MouseDown(buttonMask))
     }
 
     override fun mouseUp() {
-        if (!linked) return
+        if (!linked.get()) return
         enqueueMessage(WifiInputMessage.MouseUp(0))
     }
 
     override fun mouseDrag(buttonMask: Int, dx: Int, dy: Int) {
-        if (!linked) return
+        if (!linked.get()) return
         if (dx == 0 && dy == 0) return
         enqueueMessage(WifiInputMessage.MouseDrag(buttonMask, dx, dy))
     }
@@ -267,17 +287,19 @@ class WifiInputController(
         SendResult.NotSupported("Wi-Fi Input mode cannot list TV apps. Use Wi-Fi mode for that.")
 
     private fun closeResources() {
-        heartbeatExecutor?.shutdownNow()
-        heartbeatExecutor = null
-        try { writer?.close() } catch (_: Exception) {}
-        writer = null
-        try { socket?.close() } catch (_: Exception) {}
-        socket = null
+        synchronized(resourceLock) {
+            heartbeatExecutor?.shutdownNow()
+            heartbeatExecutor = null
+            try { writer?.close() } catch (_: Exception) {}
+            writer = null
+            try { socket?.close() } catch (_: Exception) {}
+            socket = null
+        }
     }
 
     override fun close() {
         closed = true
-        linked = false
+        linked.set(false)
         closeResources()
         writeExecutor.shutdownNow()
     }

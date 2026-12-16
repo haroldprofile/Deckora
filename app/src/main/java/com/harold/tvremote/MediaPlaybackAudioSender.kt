@@ -32,6 +32,7 @@ class MediaPlaybackAudioSender(
     companion object {
         const val STEREO_CHUNK_BYTES = 1440 // 360 frames * 4 bytes (7.5 ms at 48 kHz stereo)
         const val MONO_CHUNK_BYTES = 720    // 360 frames * 2 bytes (7.5 ms at 48 kHz mono)
+        private const val MAX_CONSECUTIVE_READ_ERRORS = 5
     }
 
     private val running = AtomicBoolean(false)
@@ -103,9 +104,25 @@ class MediaPlaybackAudioSender(
             txThread = thread(name = "media-playback-tx") {
                 val bufSize = if (isMonoFallback) MONO_CHUNK_BYTES else STEREO_CHUNK_BYTES
                 val buf = ByteArray(bufSize)
+                var consecutiveReadErrors = 0
                 try {
                     while (running.get()) {
                         val read = rec.read(buf, 0, buf.size)
+                        if (read < 0) {
+                            if (!running.get()) break
+                            consecutiveReadErrors++
+                            if (consecutiveReadErrors >= MAX_CONSECUTIVE_READ_ERRORS) {
+                                onError?.invoke("Media capture read failed (code $read).")
+                                break
+                            }
+                            try {
+                                Thread.sleep(10L)
+                            } catch (_: InterruptedException) {
+                                break
+                            }
+                            continue
+                        }
+                        consecutiveReadErrors = 0
                         if (read >= 2 && running.get()) {
                             val stereo = if (isMonoFallback) {
                                 WifiAudioSender.monoToStereoPcm16(buf, read)

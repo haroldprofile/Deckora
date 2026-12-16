@@ -283,15 +283,13 @@ class RemoteInputAccessibilityService : AccessibilityService(), InputEventSink {
     override fun onMouseDrag(buttons: Int, dx: Int, dy: Int) {
         mainHandler.post {
             initCursorCenter()
-            val prevX = cursorX
-            val prevY = cursorY
             cursorX += dx
             cursorY += dy
             clampCursor()
             showAndMoveCursorOverlay()
             val stroke = activeDragStroke ?: return@post
             val path = Path().apply {
-                moveTo(prevX, prevY)
+                moveTo(lastDragX, lastDragY)
                 lineTo(cursorX, cursorY)
             }
             val nextStroke = stroke.continueStroke(path, 0L, 30L, true)

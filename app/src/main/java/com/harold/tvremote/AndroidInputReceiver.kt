@@ -149,6 +149,7 @@ class AndroidInputReceiver(
 
     private fun handleClient(client: Socket) {
         try {
+            client.soTimeout = 15_000
             val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.UTF_8))
             val writer = BufferedWriter(OutputStreamWriter(client.getOutputStream(), Charsets.UTF_8))
 
@@ -200,7 +201,11 @@ class AndroidInputReceiver(
 
             var warnedAccessibility = false
             while (running.get()) {
-                val line = reader.readLine() ?: break
+                val line = try {
+                    reader.readLine()
+                } catch (_: java.net.SocketTimeoutException) {
+                    continue
+                } ?: break
                 val msg = WifiInputProtocol.parse(line) ?: continue
                 if (msg is WifiInputMessage.Ping) {
                     writer.write(WifiInputProtocol.encodeLine(WifiInputMessage.Pong))

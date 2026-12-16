@@ -40,6 +40,8 @@ import androidx.core.content.IntentCompat
 import java.io.ByteArrayOutputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /** Shared Compose-observable state for the PC Webcam and Wi-Fi Speaker Foreground Service. */
@@ -292,12 +294,20 @@ class PcWebcamService : Service() {
     private var btAudioServer: BluetoothAudioServer? = null
     private var micAudioSender: WifiAudioSender? = null
     private var playbackAudioSender: MediaPlaybackAudioSender? = null
+    @Volatile
     private var btAudioClient: BluetoothAudioClient? = null
     private var mediaProjection: MediaProjection? = null
+    @Volatile
     private var hasActiveMediaProjection = false
+    @Volatile
     private var micSenderActive = false
-    private val audioSenderGen = java.util.concurrent.atomic.AtomicLong(0L)
-    private val btSpeakerGen = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var btAudioConnecting = false
+    @Volatile
+    private var isForeground = false
+    private val audioConnectGen = AtomicInteger(0)
+    private val audioSenderGen = AtomicLong(0L)
+    private val btSpeakerGen = AtomicLong(0L)
     private var inputReceiver: AndroidInputReceiver? = null
     private var discoveryResponder: PcDiscoveryResponder? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -316,6 +326,19 @@ class PcWebcamService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         PcToolsState.refreshLocalIp()
+        val isStartAction = when (intent?.action) {
+            ACTION_START_WEBCAM,
+            ACTION_START_SPEAKER,
+            ACTION_START_INPUT_RECEIVER,
+            ACTION_START_PLAYBACK_AUDIO,
+            ACTION_START_MIC_AUDIO,
+            ACTION_START_BT_SPEAKER -> true
+            else -> false
+        }
+        // Android 8-14 requires startForeground() before any early-return stopSelf() when started via startForegroundService()
+        if (isStartAction && !isForeground) {
+            promoteForeground(allowFallback = true)
+        }
         when (intent?.action) {
             ACTION_START_WEBCAM -> startWebcam()
             ACTION_STOP_WEBCAM -> stopWebcam()
@@ -357,6 +380,7 @@ class PcWebcamService : Service() {
             stopDiscovery()
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
+            isForeground = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -373,6 +397,7 @@ class PcWebcamService : Service() {
         stopInputReceiverInternal()
         stopDiscovery()
         releaseWakeLock()
+        isForeground = false
         super.onDestroy()
     }
 
@@ -381,7 +406,8 @@ class PcWebcamService : Service() {
             PcToolsState.speakerRunning ||
             PcToolsState.inputReceiverRunning ||
             PcToolsState.audioSenderRunning ||
-            PcToolsState.btSpeakerRunning
+            PcToolsState.btSpeakerRunning ||
+            btAudioConnecting
 
     private fun ensureDiscoveryRunning() {
         if (discoveryResponder?.isRunning == true) return
@@ -462,7 +488,7 @@ class PcWebcamService : Service() {
         wakeLock = null
     }
 
-    private fun promoteForeground() {
+    private fun promoteForeground(allowFallback: Boolean = false) {
         val notification = buildNotification()
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             var t = 0
@@ -473,7 +499,7 @@ class PcWebcamService : Service() {
                 t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             }
             if (PcToolsState.inputReceiverRunning ||
-                (PcToolsState.audioSenderRunning && PcToolsState.audioTransport == AudioTransport.BLUETOOTH) ||
+                ((PcToolsState.audioSenderRunning || btAudioConnecting) && PcToolsState.audioTransport == AudioTransport.BLUETOOTH) ||
                 PcToolsState.btSpeakerRunning
             ) {
                 t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
@@ -484,12 +510,16 @@ class PcWebcamService : Service() {
             if (hasActiveMediaProjection) {
                 t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             }
+            if (t == 0 && allowFallback) {
+                t = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            }
             t
         } else {
             0
         }
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+            isForeground = true
         } catch (e: Exception) {
             PcToolsState.statusMessage = "Foreground service error: ${e.message}"
         }
@@ -764,6 +794,9 @@ class PcWebcamService : Service() {
         acquireWakeLock()
         // Android 14 requires startForeground(..., MEDIA_PROJECTION) BEFORE getMediaProjection()
         hasActiveMediaProjection = true
+        if (transport == AudioTransport.BLUETOOTH) {
+            btAudioConnecting = true
+        }
         promoteForeground()
 
         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
@@ -775,33 +808,56 @@ class PcWebcamService : Service() {
         }
         if (projection == null) {
             hasActiveMediaProjection = false
+            btAudioConnecting = false
             PcToolsState.playbackCaptureStatus = PlaybackCaptureStatus.PROJECTION_STOPPED
-            promoteForeground()
+            promoteForeground(allowFallback = true)
             return
         }
         mediaProjection = projection
 
         if (transport == AudioTransport.BLUETOOTH) {
+            val gen = audioConnectGen.incrementAndGet()
             PcToolsState.statusMessage = "Connecting Bluetooth audio bridge..."
             thread(name = "bt-playback-connect") {
                 val client = BluetoothAudioClient(this, btAddress) { err ->
-                    mainHandler.post { PcToolsState.statusMessage = err }
-                }
-                if (!client.connect()) {
                     mainHandler.post {
-                        stopAudioSenderInternal()
-                        refreshForegroundOrStop()
+                        if (audioConnectGen.get() == gen) {
+                            PcToolsState.statusMessage = err
+                        }
                     }
-                    return@thread
                 }
-                btAudioClient = client
-                val sink = client.createSink()
-                mainHandler.post {
-                    if (mediaProjection !== projection) {
-                        sink.close()
-                        return@post
+                var handoffToMain = false
+                try {
+                    if (client.connect() && audioConnectGen.get() == gen) {
+                        val sink = client.createSink()
+                        handoffToMain = true
+                        mainHandler.post {
+                            if (audioConnectGen.get() != gen || mediaProjection !== projection) {
+                                sink.close()
+                                client.stop()
+                                if (audioConnectGen.get() == gen) {
+                                    btAudioConnecting = false
+                                    stopAudioSenderInternal()
+                                    stopIfIdle()
+                                }
+                                return@post
+                            }
+                            btAudioConnecting = false
+                            btAudioClient = client
+                            startPlaybackSenderWithSink(projection, sink, targetIp, transport)
+                        }
                     }
-                    startPlaybackSenderWithSink(projection, sink, targetIp, transport)
+                } finally {
+                    if (!handoffToMain) {
+                        client.stop()
+                        mainHandler.post {
+                            if (audioConnectGen.get() == gen) {
+                                btAudioConnecting = false
+                                stopAudioSenderInternal()
+                                stopIfIdle()
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -839,6 +895,9 @@ class PcWebcamService : Service() {
                         } else {
                             PlaybackCaptureStatus.ACTIVE
                         }
+                    } else {
+                        stopAudioSenderInternal()
+                        stopIfIdle()
                     }
                 }
             },
@@ -877,11 +936,14 @@ class PcWebcamService : Service() {
             promoteForeground()
         } else {
             stopAudioSenderInternal()
+            stopIfIdle()
         }
     }
 
     private fun invalidateMediaProjectionOnStop() {
+        audioConnectGen.incrementAndGet()
         audioSenderGen.incrementAndGet()
+        btAudioConnecting = false
         hasActiveMediaProjection = false
         val proj = mediaProjection
         mediaProjection = null
@@ -932,29 +994,54 @@ class PcWebcamService : Service() {
 
         acquireWakeLock()
         micSenderActive = true
+        if (transport == AudioTransport.BLUETOOTH) {
+            btAudioConnecting = true
+        }
         promoteForeground()
 
         if (transport == AudioTransport.BLUETOOTH) {
+            val gen = audioConnectGen.incrementAndGet()
             PcToolsState.statusMessage = "Connecting Bluetooth mic bridge..."
             thread(name = "bt-mic-connect") {
                 val client = BluetoothAudioClient(this, btAddress) { err ->
-                    mainHandler.post { PcToolsState.statusMessage = err }
-                }
-                if (!client.connect()) {
                     mainHandler.post {
-                        stopAudioSenderInternal()
-                        refreshForegroundOrStop()
+                        if (audioConnectGen.get() == gen) {
+                            PcToolsState.statusMessage = err
+                        }
                     }
-                    return@thread
                 }
-                btAudioClient = client
-                val sink = client.createSink()
-                mainHandler.post {
-                    if (!micSenderActive) {
-                        sink.close()
-                        return@post
+                var handoffToMain = false
+                try {
+                    if (client.connect() && audioConnectGen.get() == gen) {
+                        val sink = client.createSink()
+                        handoffToMain = true
+                        mainHandler.post {
+                            if (audioConnectGen.get() != gen || !micSenderActive) {
+                                sink.close()
+                                client.stop()
+                                if (audioConnectGen.get() == gen) {
+                                    btAudioConnecting = false
+                                    stopAudioSenderInternal()
+                                    stopIfIdle()
+                                }
+                                return@post
+                            }
+                            btAudioConnecting = false
+                            btAudioClient = client
+                            startMicSenderWithSink(targetIp, targetPort, sink, transport)
+                        }
                     }
-                    startMicSenderWithSink(targetIp, targetPort, sink, transport)
+                } finally {
+                    if (!handoffToMain) {
+                        client.stop()
+                        mainHandler.post {
+                            if (audioConnectGen.get() == gen) {
+                                btAudioConnecting = false
+                                stopAudioSenderInternal()
+                                stopIfIdle()
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -987,7 +1074,8 @@ class PcWebcamService : Service() {
                     PcToolsState.audioSentPackets = count
                     PcToolsState.audioSenderRunning = active
                     if (!active) {
-                        micSenderActive = false
+                        stopAudioSenderInternal()
+                        stopIfIdle()
                     }
                 }
             },
@@ -1005,11 +1093,14 @@ class PcWebcamService : Service() {
             promoteForeground()
         } else {
             stopAudioSenderInternal()
+            stopIfIdle()
         }
     }
 
     private fun stopAudioSenderInternal() {
+        audioConnectGen.incrementAndGet()
         audioSenderGen.incrementAndGet()
+        btAudioConnecting = false
         micSenderActive = false
         hasActiveMediaProjection = false
         micAudioSender?.stop()
@@ -1062,11 +1153,14 @@ class PcWebcamService : Service() {
         PcToolsState.btSpeakerRunning = false
     }
 
+    private fun stopIfIdle() = refreshForegroundOrStop()
+
     private fun refreshForegroundOrStop() {
         if (!hasAnyActiveService()) {
             stopDiscovery()
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
+            isForeground = false
             stopSelf()
         } else {
             promoteForeground()
@@ -1103,6 +1197,7 @@ class PcWebcamService : Service() {
         if (PcToolsState.speakerRunning) parts.add("Speaker UDP:${WifiAudioConfig.DEFAULT_PORT}")
         if (PcToolsState.btSpeakerRunning) parts.add("BT Speaker")
         if (PcToolsState.audioSenderRunning) parts.add("Audio -> ${PcToolsState.audioTransport.label}")
+        else if (btAudioConnecting) parts.add("Audio -> Connecting Bluetooth")
         if (PcToolsState.inputReceiverRunning) parts.add("Input TCP:${PcToolsState.inputReceiverPort}")
         val summary = parts.joinToString(" · ").ifEmpty { "Active" }
 

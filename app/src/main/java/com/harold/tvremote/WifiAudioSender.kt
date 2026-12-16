@@ -30,10 +30,12 @@ class WifiAudioSender(
 
     companion object {
         const val MONO_CHUNK_BYTES = 720 // 360 mono frames -> 1440 stereo bytes (7.5 ms)
+        private const val MAX_CONSECUTIVE_READ_ERRORS = 5
 
         /** Converts 16-bit little-endian mono PCM bytes into interleaved stereo (L=R) PCM bytes. */
         fun monoToStereoPcm16(mono: ByteArray, length: Int = mono.size): ByteArray {
-            val aligned = (length / 2) * 2
+            val effectiveLen = length.coerceIn(0, mono.size)
+            val aligned = (effectiveLen / 2) * 2
             val stereo = ByteArray(aligned * 2)
             var i = 0
             var o = 0
@@ -120,9 +122,25 @@ class WifiAudioSender(
 
             txThread = thread(name = "wifi-audio-tx") {
                 val monoBuf = ByteArray(MONO_CHUNK_BYTES)
+                var consecutiveReadErrors = 0
                 try {
                     while (running.get()) {
                         val read = rec.read(monoBuf, 0, monoBuf.size)
+                        if (read < 0) {
+                            if (!running.get()) break
+                            consecutiveReadErrors++
+                            if (consecutiveReadErrors >= MAX_CONSECUTIVE_READ_ERRORS) {
+                                onError?.invoke("Microphone read failed (code $read).")
+                                break
+                            }
+                            try {
+                                Thread.sleep(10L)
+                            } catch (_: InterruptedException) {
+                                break
+                            }
+                            continue
+                        }
+                        consecutiveReadErrors = 0
                         if (read >= 2 && running.get()) {
                             val stereo = monoToStereoPcm16(monoBuf, read)
                             sink.writeStereoPcm16(stereo, stereo.size)

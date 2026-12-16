@@ -114,7 +114,8 @@ class PlaybackCaptureEvaluator(
      * ([PlaybackCaptureStatus.APP_CAPTURE_BLOCKED_OR_SILENT] or [PlaybackCaptureStatus.ACTIVE]).
      */
     fun evaluatePcm16(pcmLe: ByteArray, length: Int = pcmLe.size): PlaybackCaptureStatus {
-        val aligned = (length / 2) * 2
+        val effectiveLen = minOf(length, pcmLe.size).coerceAtLeast(0)
+        val aligned = (effectiveLen / 2) * 2
         if (aligned < 2) {
             consecutiveSilentChunks++
         } else if (isBufferSilent(pcmLe, aligned, sampleNoiseFloor)) {
@@ -138,8 +139,9 @@ class PlaybackCaptureEvaluator(
     fun currentConsecutiveSilentChunks(): Int = consecutiveSilentChunks
 
     internal fun isBufferSilent(pcmLe: ByteArray, alignedLength: Int, noiseFloor: Int): Boolean {
+        val safeLimit = minOf(alignedLength, pcmLe.size)
         var i = 0
-        while (i + 1 < alignedLength) {
+        while (i + 1 < safeLimit) {
             val lo = pcmLe[i].toInt() and 0xFF
             val hi = pcmLe[i + 1].toInt()
             val sample = (hi shl 8) or lo
