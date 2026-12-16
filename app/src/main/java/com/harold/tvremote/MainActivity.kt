@@ -107,6 +107,7 @@ private val tabs = listOf(
     "Devices",
     "Touchpad",
     "Keyboard",
+    "Tools",
     "Settings"
 )
 
@@ -219,6 +220,7 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                                 1 -> MyDevicePanel(vm)
                                 2 -> TouchpadTab(vm)
                                 3 -> KeyboardTab(vm)
+                                4 -> PcToolsTab(vm)
                                 else -> SettingsTab(vm)
                             }
                         }
@@ -465,6 +467,14 @@ private fun NavTabIcon(index: Int, tint: Color) {
                     drawCircle(tint, dotR, Offset(x, h * 0.52f))
                 }
                 drawLine(tint, Offset(w * 0.28f, h * 0.66f), Offset(w * 0.72f, h * 0.66f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+            }
+            4 -> {
+                // Webcam lens + stand (PC Tools)
+                val c = Offset(w * 0.50f, h * 0.42f)
+                drawCircle(color = tint, radius = w * 0.30f, center = c, style = stroke)
+                drawCircle(color = tint, radius = w * 0.12f, center = c)
+                drawLine(tint, Offset(w * 0.50f, h * 0.72f), Offset(w * 0.50f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.28f, h * 0.86f), Offset(w * 0.72f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
             }
             else -> {
                 // Settings cog
