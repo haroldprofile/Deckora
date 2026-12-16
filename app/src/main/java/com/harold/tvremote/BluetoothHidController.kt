@@ -54,7 +54,7 @@ class BluetoothHidController(
     private val ctx: Context,
     private val address: String,
     private val withMouse: Boolean
-) : TvController {
+) : TvController, PcInputCapable {
 
     override var onStatus: ((String) -> Unit)? = null
     override var onApps: ((List<TvApp>) -> Unit)? = null
@@ -145,40 +145,47 @@ class BluetoothHidController(
     }
 
     /** Presses and holds a keyboard key (modifier bits + usage) without releasing. */
-    fun pressKey(modifier: Int, usage: Int) {
+    override fun pressKey(modifier: Int, usage: Int) {
         if (!linked) return
         report(1, byteArrayOf(modifier.toByte(), 0, usage.toByte(), 0, 0, 0, 0, 0))
     }
 
     /** Releases all currently held keyboard keys. */
-    fun releaseKeys() {
+    override fun releaseKeys() {
         if (!linked) return
         report(1, ByteArray(8))
     }
 
     /** Sends a modifier + key combination, then releases everything. */
-    fun sendCombo(modifier: Int, usage: Int): SendResult {
+    override fun sendCombo(modifier: Int, usage: Int): SendResult {
         pressKey(modifier, usage)
         releaseKeys()
         return SendResult.Ok
     }
 
+    override fun sendChar(c: Char): SendResult {
+        notConnected()?.let { return it }
+        val action = HidKeyMap.forChar(c)
+            ?: return SendResult.NotSupported("Some characters cannot be typed over Bluetooth.")
+        return sendCombo(action.modifier, action.usage)
+    }
+
     /** Presses and holds a mouse button without releasing. */
-    fun mouseDown(buttonMask: Int) {
+    override fun mouseDown(buttonMask: Int) {
         if (!withMouse) return
         if (!linked) return
         report(3, HidKeyMap.mouseReport(buttonMask, 0, 0, 0))
     }
 
     /** Releases all mouse buttons. */
-    fun mouseUp() {
+    override fun mouseUp() {
         if (!withMouse) return
         if (!linked) return
         report(3, HidKeyMap.mouseReport(0, 0, 0, 0))
     }
 
     /** Moves the cursor while holding the given mouse buttons (drag). */
-    fun mouseDrag(buttonMask: Int, dx: Int, dy: Int) {
+    override fun mouseDrag(buttonMask: Int, dx: Int, dy: Int) {
         if (!withMouse) return
         if (!linked) return
         report(3, HidKeyMap.mouseReport(buttonMask, dx, dy, 0))
@@ -223,7 +230,7 @@ class BluetoothHidController(
         return SendResult.Ok
     }
 
-    fun mouseClick(buttonMask: Int): SendResult {
+    override fun mouseClick(buttonMask: Int): SendResult {
         if (!withMouse) {
             return SendResult.NotSupported("The Bluetooth mouse is off. Turn it on in Settings and connect again.")
         }
@@ -233,7 +240,7 @@ class BluetoothHidController(
         return SendResult.Ok
     }
 
-    fun mouseScroll(delta: Int): SendResult {
+    override fun mouseScroll(delta: Int): SendResult {
         if (!withMouse) {
             return SendResult.NotSupported("The Bluetooth mouse is off. Turn it on in Settings and connect again.")
         }
@@ -243,7 +250,7 @@ class BluetoothHidController(
         return SendResult.Ok
     }
 
-    fun sendPcKey(key: PcKey): SendResult {
+    override fun sendPcKey(key: PcKey): SendResult {
         notConnected()?.let { return it }
         tap(HidKeyMap.forPcKey(key))
         return SendResult.Ok

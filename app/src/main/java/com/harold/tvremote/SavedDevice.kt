@@ -5,6 +5,7 @@ import org.json.JSONObject
 
 enum class SavedDeviceType(val label: String) {
     WIFI_TV("Wi-Fi TV"),
+    WIFI_INPUT("Wi-Fi Input"),
     BLUETOOTH_HID("Bluetooth HID"),
     CUSTOM_IR("Custom IR")
 }
@@ -23,6 +24,9 @@ data class SavedDevice(
     companion object {
         fun wifiId(brand: Brand, host: String): String =
             "wifi:${brand.name}:${host.trim()}"
+
+        fun wifiInputId(host: String, isWifiDirect: Boolean = false): String =
+            if (isWifiDirect) "winput:p2p:${host.trim()}" else "winput:lan:${host.trim()}"
 
         fun btId(address: String): String =
             "bt:${address.trim().uppercase()}"
@@ -81,6 +85,7 @@ object SavedDeviceCodec {
 
                 val valid = when (type) {
                     SavedDeviceType.WIFI_TV -> brand != null && host.isNotEmpty()
+                    SavedDeviceType.WIFI_INPUT -> host.isNotEmpty()
                     SavedDeviceType.BLUETOOTH_HID -> btAddress.isNotEmpty()
                     SavedDeviceType.CUSTOM_IR -> irRemoteId.isNotEmpty()
                 }

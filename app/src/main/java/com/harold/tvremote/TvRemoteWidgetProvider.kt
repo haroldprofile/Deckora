@@ -197,6 +197,11 @@ class TvRemoteWidgetProvider : AppWidgetProvider() {
             val defaultSubtitle = device?.let {
                 when (it.type) {
                     SavedDeviceType.WIFI_TV -> "${it.brand?.label ?: "Wi-Fi"} · ${it.host}"
+                    SavedDeviceType.WIFI_INPUT -> if (it.id.startsWith("winput:p2p:")) {
+                        "Wi-Fi Direct · ${it.host}"
+                    } else {
+                        "Wi-Fi Input · ${it.host}"
+                    }
                     SavedDeviceType.BLUETOOTH_HID -> "Bluetooth · ${it.btAddress}"
                     SavedDeviceType.CUSTOM_IR -> "Custom IR"
                 }

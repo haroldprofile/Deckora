@@ -42,6 +42,11 @@ object PcToolsState {
         internal set
     var speakerRunning by mutableStateOf(false)
         internal set
+    var inputReceiverRunning by mutableStateOf(false)
+        internal set
+    var inputReceiverPin by mutableStateOf("")
+    var inputReceiverPort by mutableStateOf(WifiInputConfig.DEFAULT_PORT)
+        internal set
     var frontCamera by mutableStateOf(false)
     var hd720p by mutableStateOf(true)
     var torchOn by mutableStateOf(false)
@@ -95,17 +100,37 @@ class PcWebcamService : Service() {
         const val ACTION_STOP_WEBCAM = "com.harold.tvremote.STOP_WEBCAM"
         const val ACTION_START_SPEAKER = "com.harold.tvremote.START_SPEAKER"
         const val ACTION_STOP_SPEAKER = "com.harold.tvremote.STOP_SPEAKER"
+        const val ACTION_START_INPUT_RECEIVER = "com.harold.tvremote.START_INPUT_RECEIVER"
+        const val ACTION_STOP_INPUT_RECEIVER = "com.harold.tvremote.STOP_INPUT_RECEIVER"
         const val ACTION_STOP_ALL = "com.harold.tvremote.STOP_PC_TOOLS"
         const val ACTION_UPDATE_CAMERA = "com.harold.tvremote.UPDATE_CAMERA"
+        const val EXTRA_INPUT_PIN = "extra_input_pin"
 
         fun sendAction(context: Context, action: String) {
             val intent = Intent(context, PcWebcamService::class.java).setAction(action)
-            val isStart = action == ACTION_START_WEBCAM || action == ACTION_START_SPEAKER
+            val isStart = action == ACTION_START_WEBCAM ||
+                action == ACTION_START_SPEAKER ||
+                action == ACTION_START_INPUT_RECEIVER
             if (isStart && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
                 context.startService(intent)
             }
+        }
+
+        fun startInputReceiver(context: Context, pin: String = "") {
+            val intent = Intent(context, PcWebcamService::class.java)
+                .setAction(ACTION_START_INPUT_RECEIVER)
+                .putExtra(EXTRA_INPUT_PIN, pin)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun stopInputReceiver(context: Context) {
+            sendAction(context, ACTION_STOP_INPUT_RECEIVER)
         }
 
         /** Converts YUV_420_888 planes into tightly packed NV21 bytes respecting strides. */
@@ -155,6 +180,7 @@ class PcWebcamService : Service() {
     private var imageReader: ImageReader? = null
     private var mjpegServer: MjpegHttpServer? = null
     private var audioReceiver: WifiAudioReceiver? = null
+    private var inputReceiver: AndroidInputReceiver? = null
     private var discoveryResponder: PcDiscoveryResponder? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -180,12 +206,19 @@ class PcWebcamService : Service() {
             }
             ACTION_START_SPEAKER -> startSpeaker()
             ACTION_STOP_SPEAKER -> stopSpeaker()
+            ACTION_START_INPUT_RECEIVER -> {
+                val pin = intent.getStringExtra(EXTRA_INPUT_PIN) ?: AppStore(this).androidInputReceiverPin
+                PcToolsState.inputReceiverPin = pin
+                startInputReceiverInternal()
+            }
+            ACTION_STOP_INPUT_RECEIVER -> stopInputReceiverInternal()
             ACTION_STOP_ALL -> {
                 stopWebcam()
                 stopSpeaker()
+                stopInputReceiverInternal()
             }
         }
-        if (!PcToolsState.webcamRunning && !PcToolsState.speakerRunning) {
+        if (!PcToolsState.webcamRunning && !PcToolsState.speakerRunning && !PcToolsState.inputReceiverRunning) {
             stopDiscovery()
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -200,6 +233,7 @@ class PcWebcamService : Service() {
     override fun onDestroy() {
         stopWebcam()
         stopSpeaker()
+        stopInputReceiverInternal()
         stopDiscovery()
         releaseWakeLock()
         super.onDestroy()
@@ -213,7 +247,11 @@ class PcWebcamService : Service() {
                 webcamPort = MjpegHttpServer.DEFAULT_PORT,
                 audioPort = WifiAudioConfig.DEFAULT_PORT,
                 webcamRunning = PcToolsState.webcamRunning,
-                speakerRunning = PcToolsState.speakerRunning
+                speakerRunning = PcToolsState.speakerRunning,
+                inputPort = PcToolsState.inputReceiverPort,
+                inputRunning = PcToolsState.inputReceiverRunning,
+                role = "phone",
+                platform = "android"
             )
         }
         if (responder.start()) {
@@ -289,6 +327,9 @@ class PcWebcamService : Service() {
             }
             if (PcToolsState.speakerRunning) {
                 t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            }
+            if (PcToolsState.inputReceiverRunning) {
+                t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             }
             t
         } else {
@@ -482,6 +523,39 @@ class PcWebcamService : Service() {
         stopHttpHubIfUnused()
     }
 
+    private fun startInputReceiverInternal() {
+        if (PcToolsState.inputReceiverRunning) {
+            promoteForeground()
+            return
+        }
+        acquireWakeLock()
+        val rx = AndroidInputReceiver(
+            port = WifiInputConfig.DEFAULT_PORT,
+            deviceNameProvider = { Build.MODEL ?: "Android Phone" },
+            pinProvider = { PcToolsState.inputReceiverPin },
+            sinkProvider = { RemoteInputAccessibilityService.instance },
+            onNotice = { PcToolsState.statusMessage = it },
+            onError = { PcToolsState.statusMessage = it }
+        )
+        if (rx.start()) {
+            inputReceiver = rx
+            PcToolsState.inputReceiverPort = rx.actualPort
+            PcToolsState.inputReceiverRunning = true
+            PcToolsState.statusMessage = if (RemoteInputAccessibilityService.instance != null) {
+                "Android Input Receiver listening on TCP ${rx.actualPort}"
+            } else {
+                "Input Receiver listening on TCP ${rx.actualPort}. Enable 'TV Remote input receiver' in Accessibility settings."
+            }
+            promoteForeground()
+        }
+    }
+
+    private fun stopInputReceiverInternal() {
+        inputReceiver?.stop()
+        inputReceiver = null
+        PcToolsState.inputReceiverRunning = false
+    }
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -510,6 +584,7 @@ class PcWebcamService : Service() {
         val parts = mutableListOf<String>()
         if (PcToolsState.webcamRunning) parts.add("Webcam ${PcToolsState.webcamUrl()}")
         if (PcToolsState.speakerRunning) parts.add("Speaker UDP:${WifiAudioConfig.DEFAULT_PORT}")
+        if (PcToolsState.inputReceiverRunning) parts.add("Input TCP:${PcToolsState.inputReceiverPort}")
         val summary = parts.joinToString(" · ").ifEmpty { "Active" }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)

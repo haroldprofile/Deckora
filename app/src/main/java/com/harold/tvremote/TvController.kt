@@ -57,3 +57,17 @@ interface TvController {
     fun launchApp(target: String): SendResult
     fun listApps(): SendResult
 }
+
+/** Controllers capable of full PC / Android keyboard & mouse input (Bluetooth HID, Wi-Fi / Wi-Fi Direct). */
+interface PcInputCapable {
+    fun sendPcKey(key: PcKey): SendResult
+    fun sendCombo(modifier: Int, usage: Int): SendResult
+    fun sendChar(c: Char): SendResult
+    fun pressKey(modifier: Int, usage: Int)
+    fun releaseKeys()
+    fun mouseClick(buttonMask: Int): SendResult
+    fun mouseScroll(delta: Int): SendResult
+    fun mouseDown(buttonMask: Int)
+    fun mouseUp()
+    fun mouseDrag(buttonMask: Int, dx: Int, dy: Int)
+}

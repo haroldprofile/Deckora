@@ -3,7 +3,9 @@ package com.harold.tvremote
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,12 +17,16 @@ data class DiscoveredPcPeer(
     val webcamPort: Int,
     val audioPort: Int,
     val webcamRunning: Boolean,
-    val speakerRunning: Boolean
+    val speakerRunning: Boolean,
+    val inputPort: Int = WifiInputConfig.DEFAULT_PORT,
+    val inputRunning: Boolean = false,
+    val role: String = "phone",
+    val platform: String = "android"
 )
 
 /**
- * Tiny zero-config UDP LAN discovery responder so the Windows PC companion can find
- * this phone automatically without the user ever typing an IP address.
+ * Tiny zero-config UDP LAN / Wi-Fi Direct discovery responder so PC companions and other
+ * TvRemote phones can find this device automatically without typing an IP address.
  */
 class PcDiscoveryResponder(
     val port: Int = DISCOVERY_PORT,
@@ -35,18 +41,28 @@ class PcDiscoveryResponder(
             webcamPort: Int = MjpegHttpServer.DEFAULT_PORT,
             audioPort: Int = WifiAudioConfig.DEFAULT_PORT,
             webcamRunning: Boolean,
-            speakerRunning: Boolean
+            speakerRunning: Boolean,
+            inputPort: Int = WifiInputConfig.DEFAULT_PORT,
+            inputRunning: Boolean = false,
+            role: String = "phone",
+            platform: String = "android"
         ): String {
             val safeName = deviceName
                 .replace("\\", "\\\\")
                 .replace("\"", "\\\"")
                 .ifBlank { "Android Phone" }
+            val safeRole = role.replace("\"", "").ifBlank { "phone" }
+            val safePlatform = platform.replace("\"", "").ifBlank { "android" }
             return "{\"app\":\"TvRemote\"," +
                 "\"name\":\"$safeName\"," +
                 "\"webcam\":$webcamPort," +
                 "\"audio\":$audioPort," +
                 "\"webcamRunning\":$webcamRunning," +
-                "\"speakerRunning\":$speakerRunning}"
+                "\"speakerRunning\":$speakerRunning," +
+                "\"inputPort\":$inputPort," +
+                "\"inputRunning\":$inputRunning," +
+                "\"role\":\"$safeRole\"," +
+                "\"platform\":\"$safePlatform\"}"
         }
 
         fun parseReplyJson(ip: String, json: String): DiscoveredPcPeer? {
@@ -59,14 +75,46 @@ class PcDiscoveryResponder(
                     webcamPort = obj.optInt("webcam", MjpegHttpServer.DEFAULT_PORT),
                     audioPort = obj.optInt("audio", WifiAudioConfig.DEFAULT_PORT),
                     webcamRunning = obj.optBoolean("webcamRunning", false),
-                    speakerRunning = obj.optBoolean("speakerRunning", false)
+                    speakerRunning = obj.optBoolean("speakerRunning", false),
+                    inputPort = obj.optInt("inputPort", WifiInputConfig.DEFAULT_PORT),
+                    inputRunning = obj.optBoolean("inputRunning", false),
+                    role = obj.optString("role", "phone").ifBlank { "phone" },
+                    platform = obj.optString("platform", "android").ifBlank { "android" }
                 )
             } catch (_: Exception) {
                 null
             }
         }
 
-        /** Broadcasts a discovery probe on Wi-Fi and returns all responding TvRemote phones. */
+        /**
+         * Returns broadcast addresses to probe: [targetHost] plus directed IPv4 subnet broadcasts
+         * (e.g. 192.168.49.255 for Wi-Fi Direct P2P interfaces) when [targetHost] is 255.255.255.255.
+         */
+        internal fun collectBroadcastTargets(targetHost: String): List<InetAddress> {
+            val targets = LinkedHashSet<InetAddress>()
+            try {
+                targets.add(InetAddress.getByName(targetHost))
+            } catch (_: Exception) {
+            }
+            if (targetHost == "255.255.255.255") {
+                try {
+                    val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                    for (iface in ifaces) {
+                        if (!iface.isUp || iface.isLoopback) continue
+                        for (addr in iface.interfaceAddresses) {
+                            val bcast = addr.broadcast
+                            if (bcast is Inet4Address) {
+                                targets.add(bcast)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            return targets.toList()
+        }
+
+        /** Broadcasts a discovery probe on Wi-Fi and Wi-Fi Direct subnets and returns all responding peers. */
         fun scanPeers(
             timeoutMs: Int = 1400,
             targetHost: String = "255.255.255.255",
@@ -81,8 +129,13 @@ class PcDiscoveryResponder(
                     broadcast = true
                     soTimeout = 300
                 }
-                val targetAddr = InetAddress.getByName(targetHost)
-                sock.send(DatagramPacket(probe, probe.size, targetAddr, port))
+                val broadcastTargets = collectBroadcastTargets(targetHost)
+                broadcastTargets.forEach { targetAddr ->
+                    try {
+                        sock.send(DatagramPacket(probe, probe.size, targetAddr, port))
+                    } catch (_: Exception) {
+                    }
+                }
 
                 val deadline = System.currentTimeMillis() + timeoutMs
                 val buf = ByteArray(1024)

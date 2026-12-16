@@ -61,12 +61,33 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         private set
     val bluetoothMode: Boolean
         get() = connectionMode == ConnectionMode.BLUETOOTH
+    val supportsPcInput: Boolean
+        get() = supportsPcInputForMode(connectionMode)
     var themeMode by mutableStateOf(store.themeMode)
         private set
     var btAddress by mutableStateOf(store.btAddress)
         private set
     var btMouse by mutableStateOf(store.btMouse)
         private set
+    var wifiInputHost by mutableStateOf(store.wifiInputHost)
+        private set
+    var wifiInputPort by mutableStateOf(store.wifiInputPort)
+        private set
+    var wifiInputTransport by mutableStateOf(store.wifiInputTransport)
+        private set
+    var wifiInputTarget by mutableStateOf(store.wifiInputTarget)
+        private set
+    var wifiInputPin by mutableStateOf(store.wifiInputPin)
+        private set
+    var androidInputReceiverPin by mutableStateOf(store.androidInputReceiverPin)
+        private set
+    var wifiInputDiscoveredPeers by mutableStateOf<List<DiscoveredPcPeer>>(emptyList())
+        private set
+    var scanningWifiInputPeers by mutableStateOf(false)
+        private set
+    var wifiDirectState by mutableStateOf(WifiDirectState())
+        private set
+    private val wifiDirectManager = WifiDirectManager(application)
     /** Currently held HID modifier bitmask (CTRL/SHIFT/ALT/WIN) for latching modifier keys. */
     var activeModifierBits by mutableStateOf(0)
         private set
@@ -248,7 +269,23 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
         dongleMonitor.start()
         refreshUsbIrStatus()
-        if (shouldAutoConnect(connectionMode, ip, btAddress)) connect()
+        PcToolsState.inputReceiverPin = androidInputReceiverPin
+        wifiDirectManager.onStateChanged = { next ->
+            mainHandler.post { wifiDirectState = next }
+        }
+        wifiDirectManager.onTargetIpResolved = { resolvedIp ->
+            mainHandler.post {
+                if (resolvedIp.isNotBlank()) {
+                    updateWifiInputHost(resolvedIp)
+                    if (connectionMode == ConnectionMode.WIFI_INPUT &&
+                        wifiInputTransport == WifiInputTransport.WIFI_DIRECT
+                    ) {
+                        connect()
+                    }
+                }
+            }
+        }
+        if (shouldAutoConnect(connectionMode, ip, btAddress, wifiInputHost)) connect()
         checkUpdate()
     }
 
@@ -295,6 +332,10 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         when (connectionMode) {
             ConnectionMode.BLUETOOTH -> {
                 connectBluetooth()
+                return
+            }
+            ConnectionMode.WIFI_INPUT -> {
+                connectWifiInput()
                 return
             }
             ConnectionMode.IR -> {
@@ -611,6 +652,136 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         c.connect()
     }
 
+    // ---- Wi-Fi & Wi-Fi Direct Input (R1) ----
+
+    fun updateWifiInputHost(host: String) {
+        wifiInputHost = host
+        store.wifiInputHost = host
+    }
+
+    fun updateWifiInputPort(port: Int) {
+        val safePort = port.coerceIn(1, 65535)
+        wifiInputPort = safePort
+        store.wifiInputPort = safePort
+    }
+
+    fun selectWifiInputTransport(transport: WifiInputTransport) {
+        if (transport == wifiInputTransport) return
+        wifiInputTransport = transport
+        store.wifiInputTransport = transport
+    }
+
+    fun selectWifiInputTarget(target: WifiInputTarget) {
+        if (target == wifiInputTarget) return
+        wifiInputTarget = target
+        store.wifiInputTarget = target
+    }
+
+    fun updateWifiInputPin(pin: String) {
+        wifiInputPin = pin
+        store.wifiInputPin = pin
+    }
+
+    fun updateAndroidInputReceiverPin(pin: String) {
+        androidInputReceiverPin = pin
+        store.androidInputReceiverPin = pin
+        PcToolsState.inputReceiverPin = pin
+    }
+
+    fun toggleAndroidInputReceiver(enabled: Boolean) {
+        if (enabled) {
+            PcWebcamService.startInputReceiver(ctx, androidInputReceiverPin)
+        } else {
+            PcWebcamService.stopInputReceiver(ctx)
+        }
+    }
+
+    fun scanWifiInputPeers() {
+        if (scanningWifiInputPeers) return
+        scanningWifiInputPeers = true
+        val localIp = PcToolsState.refreshLocalIp()
+        thread(name = "wifi-input-scan") {
+            val list = PcDiscoveryResponder.scanPeers(skipLocalIp = localIp)
+            mainHandler.post {
+                wifiInputDiscoveredPeers = list
+                scanningWifiInputPeers = false
+            }
+        }
+    }
+
+    fun wifiDirectMissingPermissions(): List<String> = wifiDirectManager.missingPermissions()
+
+    fun startWifiDirectDiscovery() {
+        wifiDirectManager.startDiscovery()
+    }
+
+    fun stopWifiDirectDiscovery() {
+        wifiDirectManager.stopDiscovery()
+    }
+
+    fun createWifiDirectGroup() {
+        wifiDirectManager.createGroup()
+    }
+
+    fun connectWifiDirectPeer(peer: WifiDirectPeer, isReceiverRole: Boolean = false) {
+        wifiDirectManager.connectToPeer(peer, isReceiverRole)
+    }
+
+    fun disconnectWifiDirect() {
+        wifiDirectManager.disconnect()
+    }
+
+    private fun connectWifiInput() {
+        client?.close()
+        client = null
+        showPairing = false
+        pairingError = ""
+        notice = ""
+        val host = wifiInputHost.trim()
+        if (host.isEmpty()) {
+            status = "Enter target IP or scan for a device"
+            return
+        }
+        status = "Connecting..."
+        val isP2p = wifiInputTransport == WifiInputTransport.WIFI_DIRECT
+        val c = WifiInputController(
+            host = host,
+            port = wifiInputPort,
+            target = wifiInputTarget,
+            pin = wifiInputPin,
+            transport = wifiInputTransport
+        )
+        c.activeModifierBits = activeModifierBits
+        c.onStatus = { nextStatus ->
+            mainHandler.post {
+                status = nextStatus
+                if (nextStatus == "Paired") {
+                    autoSaveWifiInputDevice(host, isP2p, c.connectedHostName)
+                }
+            }
+        }
+        c.onNotice = { msg -> mainHandler.post { notice = msg } }
+        client = c
+        c.connect()
+    }
+
+    private fun autoSaveWifiInputDevice(host: String, isWifiDirect: Boolean, remoteName: String) {
+        if (host.isBlank()) return
+        val id = SavedDevice.wifiInputId(host, isWifiDirect)
+        val existing = savedDevices.firstOrNull { it.id == id }
+        val defaultName = remoteName.ifBlank {
+            if (isWifiDirect) "Wi-Fi Direct ($host)" else "Wi-Fi Input ($host)"
+        }
+        val device = SavedDevice(
+            id = id,
+            name = existing?.name ?: defaultName,
+            type = SavedDeviceType.WIFI_INPUT,
+            host = host,
+            lastUsedMs = System.currentTimeMillis()
+        )
+        saveDevice(device)
+    }
+
     fun selectBrand(value: Brand) {
         if (value == brand) return
         disconnect()
@@ -674,37 +845,37 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun moveCursor(dx: Int, dy: Int) = report(client?.moveCursor((dx * dpi).roundToInt(), (dy * dpi).roundToInt()))
 
     fun mouseClick(buttonMask: Int) {
-        val bt = client as? BluetoothHidController
-        if (bt == null) {
-            notice = "Mouse clicks require Bluetooth mode connected to your PC or TV."
+        val pc = client as? PcInputCapable
+        if (pc == null) {
+            notice = "Mouse clicks require Bluetooth or Wi-Fi Input mode connected to your target."
             return
         }
-        report(bt.mouseClick(buttonMask))
+        report(pc.mouseClick(buttonMask))
     }
 
     fun mouseScroll(delta: Int) {
-        val bt = client as? BluetoothHidController
-        if (bt == null) {
-            notice = "Trackpad scroll requires Bluetooth mode connected to your PC or TV."
+        val pc = client as? PcInputCapable
+        if (pc == null) {
+            notice = "Trackpad scroll requires Bluetooth or Wi-Fi Input mode connected to your target."
             return
         }
-        report(bt.mouseScroll(delta))
+        report(pc.mouseScroll(delta))
     }
 
     fun sendPcKey(key: PcKey) {
-        val bt = client as? BluetoothHidController
-        if (bt == null) {
-            notice = "${key.label} requires Bluetooth mode connected to your PC or laptop."
+        val pc = client as? PcInputCapable
+        if (pc == null) {
+            notice = "${key.label} requires Bluetooth or Wi-Fi Input mode connected to your target."
             return
         }
-        report(bt.sendPcKey(key))
+        report(pc.sendPcKey(key))
     }
 
     /** Toggles a latching modifier (Shift / Ctrl / Alt / Win) so it stays held for the next key. */
     fun toggleModifier(key: PcKey) {
-        val bt = client as? BluetoothHidController
-        if (bt == null) {
-            notice = "Modifier keys require Bluetooth mode connected to your PC or laptop."
+        val pc = client as? PcInputCapable
+        if (pc == null) {
+            notice = "Modifier keys require Bluetooth or Wi-Fi Input mode connected to your target."
             return
         }
         val bit = when (key) {
@@ -715,47 +886,55 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             else -> return
         }
         activeModifierBits = activeModifierBits xor bit
-        bt.pressKey(bit, 0)
-        bt.releaseKeys()
+        (pc as? WifiInputController)?.activeModifierBits = activeModifierBits
+        pc.pressKey(bit, 0)
+        pc.releaseKeys()
     }
 
     /** Releases all held modifier keys. */
     fun releaseAllModifiers() {
         activeModifierBits = 0
-        val bt = client as? BluetoothHidController
-        if (bt != null) {
-            bt.releaseKeys()
-        }
+        val pc = client as? PcInputCapable
+        (pc as? WifiInputController)?.activeModifierBits = 0
+        pc?.releaseKeys()
     }
 
     /** Sends a regular key combined with any currently latched modifiers. */
     fun sendKeyWithModifiers(key: PcKey) {
-        val bt = client as? BluetoothHidController
-        if (bt == null) {
-            notice = "${key.label} requires Bluetooth mode connected to your PC or laptop."
+        val pc = client as? PcInputCapable
+        if (pc == null) {
+            notice = "${key.label} requires Bluetooth or Wi-Fi Input mode connected to your target."
             return
         }
         val action = HidKeyMap.forPcKey(key)
-        report(bt.sendCombo(activeModifierBits, action.usage))
+        report(pc.sendCombo(activeModifierBits, action.usage))
     }
 
     /** Sends a character key combined with any currently latched modifiers (e.g. latched Shift => uppercase). */
     fun sendChar(c: Char) {
-        val bt = client as? BluetoothHidController
-        if (bt == null) {
-            notice = "Keyboard input requires Bluetooth mode connected to your PC or laptop."
+        val pc = client as? PcInputCapable
+        if (pc == null) {
+            notice = "Keyboard input requires Bluetooth or Wi-Fi Input mode connected to your target."
             return
         }
-        val action = HidKeyMap.forChar(c) ?: return
-        val combined = activeModifierBits or action.modifier
-        report(bt.sendCombo(combined, action.usage))
+        if (pc is WifiInputController) {
+            pc.activeModifierBits = activeModifierBits
+            report(pc.sendChar(c))
+            return
+        }
+        if (activeModifierBits != 0) {
+            val action = HidKeyMap.forChar(c) ?: return
+            report(pc.sendCombo(activeModifierBits or action.modifier, action.usage))
+        } else {
+            report(pc.sendChar(c))
+        }
     }
 
     fun toggleDragLock() {
         dragLock = !dragLock
         if (!dragLock) {
-            val bt = client as? BluetoothHidController
-            bt?.mouseUp()
+            val pc = client as? PcInputCapable
+            pc?.mouseUp()
         }
     }
 
@@ -764,24 +943,22 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun mouseDown(buttonMask: Int) {
-        val bt = client as? BluetoothHidController
-        if (bt == null) {
-            notice = "Mouse buttons require Bluetooth mode connected to your PC or TV."
+        val pc = client as? PcInputCapable
+        if (pc == null) {
+            notice = "Mouse buttons require Bluetooth or Wi-Fi Input mode connected to your target."
             return
         }
-        bt.mouseDown(buttonMask)
+        pc.mouseDown(buttonMask)
     }
 
     fun mouseUp() {
-        val bt = client as? BluetoothHidController
-        if (bt == null) return
-        bt.mouseUp()
+        val pc = client as? PcInputCapable ?: return
+        pc.mouseUp()
     }
 
     fun mouseDrag(buttonMask: Int, dx: Int, dy: Int) {
-        val bt = client as? BluetoothHidController
-        if (bt == null) return
-        bt.mouseDrag(buttonMask, (dx * dpi).roundToInt(), (dy * dpi).roundToInt())
+        val pc = client as? PcInputCapable ?: return
+        pc.mouseDrag(buttonMask, (dx * dpi).roundToInt(), (dy * dpi).roundToInt())
     }
 
     fun launch(app: TvApp) = report(client?.launchApp(app.id))
@@ -889,6 +1066,24 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     lastUsedMs = now
                 )
             }
+            ConnectionMode.WIFI_INPUT -> {
+                val host = wifiInputHost.trim()
+                if (host.isEmpty()) {
+                    notice = "Enter a target IP address in Settings before saving."
+                    return null
+                }
+                val isP2p = wifiInputTransport == WifiInputTransport.WIFI_DIRECT
+                val id = SavedDevice.wifiInputId(host, isP2p)
+                val existing = savedDevices.firstOrNull { it.id == id }
+                val defaultLabel = if (isP2p) "Wi-Fi Direct ($host)" else "Wi-Fi Input ($host)"
+                SavedDevice(
+                    id = id,
+                    name = cleanName ?: existing?.name ?: defaultLabel,
+                    type = SavedDeviceType.WIFI_INPUT,
+                    host = host,
+                    lastUsedMs = now
+                )
+            }
             ConnectionMode.BLUETOOTH -> {
                 val addr = btAddress.trim()
                 if (addr.isEmpty()) {
@@ -966,6 +1161,19 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 store.connectionMode = ConnectionMode.WIFI
                 connect()
             }
+            SavedDeviceType.WIFI_INPUT -> {
+                client?.close()
+                client = null
+                val isP2p = device.id.startsWith("winput:p2p:")
+                val transport = if (isP2p) WifiInputTransport.WIFI_DIRECT else WifiInputTransport.LOCAL_WIFI
+                wifiInputHost = device.host
+                store.wifiInputHost = device.host
+                wifiInputTransport = transport
+                store.wifiInputTransport = transport
+                connectionMode = ConnectionMode.WIFI_INPUT
+                store.connectionMode = ConnectionMode.WIFI_INPUT
+                connect()
+            }
             SavedDeviceType.BLUETOOTH_HID -> {
                 client?.close()
                 client = null
@@ -1036,6 +1244,16 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         btAddress == device.btAddress &&
                         connected
                     if (matchesBt) {
+                        key(action.remoteKey)
+                    } else {
+                        selectAndConnectSavedDevice(device)
+                        notice = plan.reason
+                    }
+                } else if (device.type == SavedDeviceType.WIFI_INPUT) {
+                    val matchesInput = connectionMode == ConnectionMode.WIFI_INPUT &&
+                        wifiInputHost.trim() == device.host &&
+                        connected
+                    if (matchesInput) {
                         key(action.remoteKey)
                     } else {
                         selectAndConnectSavedDevice(device)
@@ -1279,6 +1497,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
         learningReceiver.cancelCapture()
         dongleMonitor.stop()
+        wifiDirectManager.unregister()
         scanner.stop()
         client?.close()
     }
@@ -1297,8 +1516,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         fun isStatusConnected(status: String): Boolean =
             status == "Paired" || status == "IR ready"
 
-        fun shouldAutoConnect(mode: ConnectionMode, ip: String, btAddress: String): Boolean = when (mode) {
+        fun supportsPcInputForMode(mode: ConnectionMode): Boolean =
+            mode == ConnectionMode.BLUETOOTH || mode == ConnectionMode.WIFI_INPUT
+
+        fun shouldAutoConnect(
+            mode: ConnectionMode,
+            ip: String,
+            btAddress: String,
+            wifiInputHost: String = ""
+        ): Boolean = when (mode) {
             ConnectionMode.WIFI -> ip.isNotBlank()
+            ConnectionMode.WIFI_INPUT -> wifiInputHost.isNotBlank()
             ConnectionMode.BLUETOOTH -> btAddress.isNotBlank()
             ConnectionMode.IR -> true
         }

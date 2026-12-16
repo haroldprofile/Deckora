@@ -8,6 +8,7 @@ enum class BrandProtocol {
 
 enum class ConnectionMode(val label: String) {
     WIFI("Wi-Fi"),
+    WIFI_INPUT("Wi-Fi Input"),
     BLUETOOTH("Bluetooth"),
     IR("IR Blaster")
 }

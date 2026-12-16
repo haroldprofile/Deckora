@@ -90,6 +90,7 @@ fun SettingsTab(vm: RemoteViewModel) {
             Text(
                 when (vm.connectionMode) {
                     ConnectionMode.WIFI -> "Wi-Fi is the main mode and supports every feature."
+                    ConnectionMode.WIFI_INPUT -> "Wi-Fi & Wi-Fi Direct keyboard/mouse control for PCs and Android devices."
                     ConnectionMode.BLUETOOTH -> "Backup mode for when the phone and TV share no Wi-Fi."
                     ConnectionMode.IR -> "Uses the phone's built-in IR emitter for TVs and household appliances."
                 },
@@ -100,6 +101,7 @@ fun SettingsTab(vm: RemoteViewModel) {
 
         when (vm.connectionMode) {
             ConnectionMode.WIFI -> WifiSections(vm)
+            ConnectionMode.WIFI_INPUT -> WifiInputSection(vm)
             ConnectionMode.BLUETOOTH -> BluetoothSection(vm)
             ConnectionMode.IR -> IrSections(vm)
         }
@@ -1010,5 +1012,59 @@ private fun WifiSections(vm: RemoteViewModel) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WifiInputSection(vm: RemoteViewModel) {
+    SectionCard("Wi-Fi & Wi-Fi Direct Input") {
+        Text(
+            "Control a Windows/macOS/Linux PC (with tools/pc_input_receiver.py) or another Android phone running TvRemote over Wi-Fi or Wi-Fi Direct.",
+            color = TextDim,
+            fontSize = 13.sp
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WifiInputTransport.values().forEach { t ->
+                Key3D(
+                    label = t.label,
+                    modifier = Modifier.weight(1f),
+                    base = if (vm.wifiInputTransport == t) Accent else KeyBase,
+                    faceHeight = 42.dp,
+                    fontSize = 12.sp
+                ) { vm.selectWifiInputTransport(t) }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WifiInputTarget.values().forEach { tgt ->
+                Key3D(
+                    label = tgt.label,
+                    modifier = Modifier.weight(1f),
+                    base = if (vm.wifiInputTarget == tgt) Accent else KeyBase,
+                    faceHeight = 42.dp,
+                    fontSize = 12.sp
+                ) { vm.selectWifiInputTarget(tgt) }
+            }
+        }
+        OutlinedTextField(
+            value = vm.wifiInputHost,
+            onValueChange = { vm.updateWifiInputHost(it) },
+            label = { Text("Target IP address") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = vm.wifiInputPin,
+            onValueChange = { vm.updateWifiInputPin(it) },
+            label = { Text("Pairing PIN (optional)") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Key3D("Connect", Modifier.weight(1f), base = Accent) { vm.connect() }
+            Key3D("Disconnect", Modifier.weight(1f)) { vm.disconnect() }
+        }
+        Text(vm.status, color = TextDim, fontSize = 13.sp)
     }
 }

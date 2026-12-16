@@ -56,6 +56,11 @@ fun MyDevicePanel(vm: RemoteViewModel) {
                 } else {
                     "Configure a Wi-Fi TV brand and IP address in Settings to save it."
                 }
+                ConnectionMode.WIFI_INPUT -> if (vm.wifiInputHost.isNotBlank()) {
+                    "Current: ${vm.wifiInputTransport.label} · ${vm.wifiInputHost.trim()}"
+                } else {
+                    "Configure a Wi-Fi Input target IP in Settings to save it."
+                }
                 ConnectionMode.BLUETOOTH -> if (vm.btAddress.isNotBlank()) {
                     "Current: Bluetooth HID · ${vm.btAddress}"
                 } else {
@@ -114,6 +119,11 @@ fun MyDevicePanel(vm: RemoteViewModel) {
                     val isActive = vm.activeSavedDeviceId == device.id
                     val subtitle = when (device.type) {
                         SavedDeviceType.WIFI_TV -> "${device.brand?.label ?: "Wi-Fi TV"} · ${device.host}"
+                        SavedDeviceType.WIFI_INPUT -> if (device.id.startsWith("winput:p2p:")) {
+                            "Wi-Fi Direct · ${device.host}"
+                        } else {
+                            "Wi-Fi Input · ${device.host}"
+                        }
                         SavedDeviceType.BLUETOOTH_HID ->
                             "Bluetooth · ${device.btAddress}" + if (device.btMouse) " · Mouse on" else ""
                         SavedDeviceType.CUSTOM_IR -> {

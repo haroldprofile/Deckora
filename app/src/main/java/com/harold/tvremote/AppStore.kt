@@ -96,6 +96,44 @@ class AppStore(context: Context) {
             prefs.edit().putBoolean("bt_mouse", value).apply()
         }
 
+    var wifiInputHost: String
+        get() = prefs.getString("wifi_input_host", "") ?: ""
+        set(value) {
+            prefs.edit().putString("wifi_input_host", value).apply()
+        }
+
+    var wifiInputPort: Int
+        get() = prefs.getInt("wifi_input_port", WifiInputConfig.DEFAULT_PORT)
+        set(value) {
+            prefs.edit().putInt("wifi_input_port", value).apply()
+        }
+
+    var wifiInputTransport: WifiInputTransport
+        get() = WifiInputTransport.values().firstOrNull { it.name == prefs.getString("wifi_input_transport", null) }
+            ?: WifiInputTransport.LOCAL_WIFI
+        set(value) {
+            prefs.edit().putString("wifi_input_transport", value.name).apply()
+        }
+
+    var wifiInputTarget: WifiInputTarget
+        get() = WifiInputTarget.values().firstOrNull { it.name == prefs.getString("wifi_input_target", null) }
+            ?: WifiInputTarget.PC
+        set(value) {
+            prefs.edit().putString("wifi_input_target", value.name).apply()
+        }
+
+    var wifiInputPin: String
+        get() = prefs.getString("wifi_input_pin", "") ?: ""
+        set(value) {
+            prefs.edit().putString("wifi_input_pin", value).apply()
+        }
+
+    var androidInputReceiverPin: String
+        get() = prefs.getString("android_input_receiver_pin", "") ?: ""
+        set(value) {
+            prefs.edit().putString("android_input_receiver_pin", value).apply()
+        }
+
     var brand: Brand
         get() = Brand.values().firstOrNull { it.name == prefs.getString("brand", null) } ?: Brand.SAMSUNG
         set(value) {

@@ -68,6 +68,10 @@ object WidgetCommandPlanner {
         }
         return when (device.type) {
             SavedDeviceType.WIFI_TV -> WidgetExecutionPlan.WifiKey(device, action.remoteKey)
+            SavedDeviceType.WIFI_INPUT -> WidgetExecutionPlan.OpenAppPrompt(
+                "Wi-Fi Input requires opening TV Remote.",
+                device
+            )
             SavedDeviceType.BLUETOOTH_HID -> WidgetExecutionPlan.OpenAppPrompt(
                 "Bluetooth HID requires opening TV Remote to stay connected.",
                 device
