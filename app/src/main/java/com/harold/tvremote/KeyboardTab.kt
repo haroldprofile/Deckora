@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -50,7 +51,7 @@ import kotlin.math.roundToInt
 fun KeyboardTab(vm: RemoteViewModel) {
     var text by remember { mutableStateOf("") }
     var liveTyping by remember { mutableStateOf(false) }
-    val isBluetooth = vm.connectionMode == ConnectionMode.BLUETOOTH
+    val pcInput = vm.supportsPcInput
 
     val shiftOn = (vm.activeModifierBits and HidKeyMap.SHIFT) != 0
     val ctrlOn = (vm.activeModifierBits and HidKeyMap.CTRL) != 0
@@ -78,8 +79,8 @@ fun KeyboardTab(vm: RemoteViewModel) {
         // ----- Text input panel -----
         Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
             Text(
-                if (isBluetooth) {
-                    "Type directly to your paired PC, laptop, or TV. Turn on Live typing to send each keystroke immediately."
+                if (pcInput) {
+                    "Type directly to your paired PC, laptop, or Android target over Wi-Fi, Wi-Fi Direct, or Bluetooth. Turn on Live typing to send each keystroke immediately."
                 } else {
                     "Open a search box on the TV so its keyboard shows, then type here and send."
                 },
@@ -89,7 +90,7 @@ fun KeyboardTab(vm: RemoteViewModel) {
             OutlinedTextField(
                 value = text,
                 onValueChange = { next ->
-                    if (isBluetooth && liveTyping) {
+                    if (pcInput && liveTyping) {
                         if (next.length > text.length && next.startsWith(text)) {
                             val added = next.substring(text.length)
                             if (added.isNotEmpty()) vm.sendText(added)
@@ -99,10 +100,10 @@ fun KeyboardTab(vm: RemoteViewModel) {
                     }
                     text = next
                 },
-                label = { Text(if (isBluetooth) "Text for PC / laptop / TV" else "Text for the TV") },
+                label = { Text(if (pcInput) "Text for PC / Android target" else "Text for the TV") },
                 modifier = Modifier.fillMaxWidth()
             )
-            if (isBluetooth) {
+            if (pcInput) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -128,7 +129,7 @@ fun KeyboardTab(vm: RemoteViewModel) {
             }
         }
 
-        if (isBluetooth) {
+        if (pcInput) {
             // ----- Modifier toggles (latching) -----
             Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
                 Text("Modifier keys (tap to hold / latch)", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -213,13 +214,11 @@ fun KeyboardTab(vm: RemoteViewModel) {
 
 /**
  * Full-screen landscape Keyboard + Smooth 3D Joystick + Mouse Click & Scroll mode.
- * Mirrors the desktop-grade landscape layout: top bar with Left/Middle/Right click,
- * smooth analog cursor joystick, vertical scroll rail, and a full 6-row QWERTY + F1-F12 keyboard.
  */
 @Composable
 fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
     var capsOn by remember { mutableStateOf(false) }
-    val isBluetooth = vm.connectionMode == ConnectionMode.BLUETOOTH
+    val pcInput = vm.supportsPcInput
     val shiftOn = (vm.activeModifierBits and HidKeyMap.SHIFT) != 0
     val ctrlOn = (vm.activeModifierBits and HidKeyMap.CTRL) != 0
     val altOn = (vm.activeModifierBits and HidKeyMap.ALT) != 0
@@ -232,7 +231,7 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
         } else {
             if (shiftOn) shifted else normal
         }
-        if (isBluetooth) vm.sendChar(c) else vm.sendText(c.toString())
+        if (pcInput) vm.sendChar(c) else vm.sendText(c.toString())
     }
 
     Column(
@@ -249,7 +248,6 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Left controls: Exit + status + Left/Middle/Right click + Vol
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -297,7 +295,7 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
                         shape = RoundedCornerShape(12.dp),
                         fontSize = 11.sp
                     ) {
-                        if (isBluetooth) vm.mouseClick(HidKeyMap.MOUSE_LEFT) else vm.key(RemoteKey.OK)
+                        if (pcInput) vm.mouseClick(HidKeyMap.MOUSE_LEFT) else vm.key(RemoteKey.OK)
                     }
                     Key3D(
                         label = "Middle",
@@ -306,7 +304,7 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
                         shape = RoundedCornerShape(12.dp),
                         fontSize = 11.sp
                     ) {
-                        if (isBluetooth) vm.mouseClick(HidKeyMap.MOUSE_MIDDLE) else vm.key(RemoteKey.MENU)
+                        if (pcInput) vm.mouseClick(HidKeyMap.MOUSE_MIDDLE) else vm.key(RemoteKey.MENU)
                     }
                     Key3D(
                         label = "Right click",
@@ -315,12 +313,11 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
                         shape = RoundedCornerShape(12.dp),
                         fontSize = 11.sp
                     ) {
-                        if (isBluetooth) vm.mouseClick(HidKeyMap.MOUSE_RIGHT) else vm.key(RemoteKey.BACK)
+                        if (pcInput) vm.mouseClick(HidKeyMap.MOUSE_RIGHT) else vm.key(RemoteKey.BACK)
                     }
                 }
             }
 
-            // Smooth 3D Analog Joystick
             AnalogJoystick3D(
                 modifier = Modifier.size(82.dp),
                 onDelta = { dx, dy ->
@@ -328,13 +325,12 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
                 }
             )
 
-            // Vertical Scroll Rail
             ScrollRail3D(
                 modifier = Modifier
                     .width(34.dp)
                     .fillMaxHeight(),
                 onScroll = { delta ->
-                    if (isBluetooth) vm.mouseScroll(delta)
+                    if (pcInput) vm.mouseScroll(delta)
                     else vm.key(if (delta > 0) RemoteKey.UP else RemoteKey.DOWN)
                 }
             )
@@ -347,7 +343,6 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            // Row 1: Esc + F1..F12
             Row(
                 modifier = Modifier.weight(0.85f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -358,7 +353,6 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
                 }
             }
 
-            // Row 2: ` 1..0 - = Backspace
             Row(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -374,7 +368,6 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
                 FullKey("Bksp", 1.7f, base = KeyBase) { vm.sendPcKey(PcKey.BACKSPACE) }
             }
 
-            // Row 3: Tab Q..P [ ] \
             Row(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -388,14 +381,13 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
                 FullKey(if (shiftOn) "|" else "\\", 1.2f) { sendLetterOrSymbol('\\', '|') }
             }
 
-            // Row 4: Caps A..L ; ' Enter
             Row(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 FullKey("Caps", 1.6f, base = if (capsOn) Accent else KeyBase) {
                     capsOn = !capsOn
-                    if (isBluetooth) vm.sendPcKey(PcKey.CAPS_LOCK)
+                    if (pcInput) vm.sendPcKey(PcKey.CAPS_LOCK)
                 }
                 "ASDFGHJKL".forEach { ch ->
                     FullKey(if (upper) ch.toString() else ch.lowercase(), 1f) { sendLetterOrSymbol(ch) }
@@ -405,7 +397,6 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
                 FullKey("Enter", 1.9f, base = Accent) { vm.key(RemoteKey.ENTER) }
             }
 
-            // Row 5: Shift Z..M , . / Shift
             Row(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -420,7 +411,6 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
                 FullKey("Shift", 1.9f, base = if (shiftOn) Accent else KeyBase) { vm.toggleModifier(PcKey.SHIFT) }
             }
 
-            // Row 6: Ctrl Win Alt Space Alt Win Menu Ctrl
             Row(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -458,7 +448,6 @@ private fun RowScope.FullKey(
     )
 }
 
-/** Smooth 3D analog thumbstick that streams continuous cursor velocity while held. */
 @Composable
 private fun AnalogJoystick3D(
     modifier: Modifier = Modifier,
@@ -476,14 +465,15 @@ private fun AnalogJoystick3D(
         }
     }
 
-    val ringColor = Accent
-    val wellTop = PanelElevated
+    val ringColor = DpadGlow
+    val wellTop = GlassSurfaceElevated
     val wellBottom = Panel
 
     Box(
         modifier = modifier
+            .clip(CircleShape)
             .background(Brush.radialGradient(listOf(wellTop, wellBottom)), CircleShape)
-            .border(1.5.dp, if (active) Accent else BorderSubtle, CircleShape)
+            .border(1.5.dp, if (active) ringColor else GlassBorder, CircleShape)
             .pointerInput(Unit) {
                 val maxRadius = (minOf(size.width, size.height) * 0.34f).coerceAtLeast(12f)
                 detectDragGestures(
@@ -513,23 +503,20 @@ private fun AnalogJoystick3D(
             val center = Offset(size.width / 2f, size.height / 2f)
             val knobCenter = center + knobOffset
             val knobRadius = size.minDimension * 0.24f
-            // Subtle inner guide ring
             drawCircle(
-                color = ringColor.copy(alpha = 0.25f),
+                color = ringColor.copy(alpha = 0.30f),
                 radius = size.minDimension * 0.38f,
                 center = center,
                 style = Stroke(width = 1.5.dp.toPx())
             )
-            // Drop shadow under thumbstick
             drawCircle(
                 color = Color.Black.copy(alpha = 0.35f),
                 radius = knobRadius,
                 center = knobCenter + Offset(0f, 3.dp.toPx())
             )
-            // Glowing 3D thumbstick
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.45f), ringColor),
+                    colors = listOf(Color.White.copy(alpha = 0.42f), ringColor),
                     center = knobCenter - Offset(knobRadius * 0.25f, knobRadius * 0.25f),
                     radius = knobRadius * 1.4f
                 ),
@@ -540,7 +527,6 @@ private fun AnalogJoystick3D(
     }
 }
 
-/** Vertical tactile scroll rail for full-screen joystick mode. */
 @Composable
 private fun ScrollRail3D(
     modifier: Modifier = Modifier,
@@ -549,8 +535,9 @@ private fun ScrollRail3D(
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier = modifier
-            .background(Brush.verticalGradient(listOf(PanelElevated, Panel)), shape)
-            .border(1.dp, Accent.copy(alpha = 0.45f), shape)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)), shape)
+            .border(1.dp, DpadGlow.copy(alpha = 0.45f), shape)
             .pointerInput(Unit) {
                 val step = 16.dp.toPx()
                 awaitEachGesture {
@@ -575,11 +562,10 @@ private fun ScrollRail3D(
             },
         contentAlignment = Alignment.Center
     ) {
-        Text("⇅", color = Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text("⇅", color = DpadGlow, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     }
 }
 
-/** A latch-style modifier key that shows an accented tone when active. */
 @Composable
 private fun RowScope.modifierKey(
     label: String,
@@ -596,7 +582,6 @@ private fun RowScope.modifierKey(
     )
 }
 
-/** A row of QWERTY keys, each with equal width. */
 @Composable
 private fun keyRow(
     keys: List<String>,
@@ -619,7 +604,6 @@ private fun keyRow(
     }
 }
 
-/** A row of shortcut keys styled as accent actions. */
 @Composable
 private fun shortcutRow(vm: RemoteViewModel, keys: List<PcKey>) {
     Row(

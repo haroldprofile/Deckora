@@ -19,15 +19,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -80,7 +77,7 @@ class MainActivity : ComponentActivity() {
             TvTheme(darkTheme = darkTheme) {
                 val view = LocalView.current
                 val statusBarColor = BgTop.toArgb()
-                val navBarColor = Panel.toArgb()
+                val navBarColor = NavBarGlass.toArgb()
                 if (!view.isInEditMode) {
                     SideEffect {
                         val activity = view.context as? Activity
@@ -102,7 +99,7 @@ class MainActivity : ComponentActivity() {
 
 val LocalRotateUi180 = compositionLocalOf { false }
 
-private val tabs = listOf(
+internal val appTabs = listOf(
     "Remote",
     "Devices",
     "Touchpad",
@@ -110,6 +107,9 @@ private val tabs = listOf(
     "Tools",
     "Settings"
 )
+
+internal fun shouldShowGlobalStatusBar(tab: Int, isFullScreen: Boolean, irSetupOpen: Boolean): Boolean =
+    !isFullScreen && !irSetupOpen && tab != 0
 
 @Composable
 fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
@@ -141,93 +141,78 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
         }
     }
 
-        CompositionLocalProvider(LocalRotateUi180 provides false) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(BgTop, BgBottom)))
-            ) {
-                Scaffold(
-                    containerColor = Color.Transparent,
-                    topBar = {
-                        if (!isFullScreen) {
-                            Column {
-                                StatusBar(vm)
-                                if (vm.notice.isNotEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 18.dp, vertical = 2.dp)
-                                            .background(PanelElevated, RoundedCornerShape(14.dp))
-                                            .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                                    ) {
-                                        Text(
-                                            text = vm.notice,
-                                            color = Warn,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
+    CompositionLocalProvider(LocalRotateUi180 provides false) {
+        GlassScaffoldBackground {
+            Scaffold(
+                containerColor = Color.Transparent,
+                topBar = {
+                    if (!isFullScreen) {
+                        Column(modifier = Modifier.statusBarsPadding()) {
+                            if (shouldShowGlobalStatusBar(tab, isFullScreen, vm.irSetupState != null)) {
+                                StatusBar(vm, tabTitle = appTabs.getOrElse(tab) { "TV Remote" })
                             }
-                        }
-                    },
-                    bottomBar = {
-                        if (!isFullScreen && vm.irSetupState == null) {
-                            Column {
-                                HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
-                                NavigationBar(containerColor = Panel) {
-                                    tabs.forEachIndexed { index, label ->
-                                        val selected = tab == index
-                                        val iconTint = if (selected) Accent else TextDim
-                                        NavigationBarItem(
-                                            selected = selected,
-                                            onClick = { tab = index },
-                                            icon = { NavTabIcon(index = index, tint = iconTint) },
-                                            label = {
-                                                Text(
-                                                    text = label,
-                                                    fontSize = 11.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            },
-                                            colors = NavigationBarItemDefaults.colors(
-                                                indicatorColor = Accent.copy(alpha = 0.28f),
-                                                selectedIconColor = Accent,
-                                                unselectedIconColor = TextDim,
-                                                selectedTextColor = TextMain,
-                                                unselectedTextColor = TextDim
-                                            )
+                            if (vm.notice.isNotEmpty()) {
+                                val noticeShape = RoundedCornerShape(14.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 4.dp)
+                                        .background(
+                                            Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)),
+                                            noticeShape
                                         )
-                                    }
+                                        .border(1.dp, Warn.copy(alpha = 0.50f), noticeShape)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = vm.notice,
+                                        color = Warn,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
                                 }
                             }
                         }
                     }
-                ) { padding ->
-                    if (vm.showPairing) PairingDialog(vm)
-                    if (vm.showUpdateModal && (vm.updateInfo != null || vm.updatingApp)) {
-                        UpdateModalDialog(vm)
+                },
+                bottomBar = {
+                    if (!isFullScreen && vm.irSetupState == null) {
+                        GlassFloatingNavBar(
+                            tabs = appTabs,
+                            selectedIndex = tab,
+                            onSelect = { tab = it }
+                        ) { index, tint ->
+                            NavTabIcon(index = index, tint = tint)
+                        }
                     }
-                    Box(modifier = Modifier.padding(padding).fillMaxSize()) {
-                        when {
-                            vm.fullScreenMode == FullScreenMode.KEYBOARD -> FullScreenKeyboardJoystick(vm)
-                            vm.fullScreenMode == FullScreenMode.TOUCHPAD -> FullScreenTouchpad(vm)
-                            vm.irSetupState != null -> IrSetupScreen(vm)
-                            else -> when (tab) {
-                                0 -> RemoteTab(vm)
-                                1 -> MyDevicePanel(vm)
-                                2 -> TouchpadTab(vm)
-                                3 -> KeyboardTab(vm)
-                                4 -> PcToolsTab(vm)
-                                else -> SettingsTab(vm)
-                            }
+                }
+            ) { padding ->
+                if (vm.showPairing) PairingDialog(vm)
+                if (vm.showUpdateModal && (vm.updateInfo != null || vm.updatingApp)) {
+                    UpdateModalDialog(vm)
+                }
+                Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+                    when {
+                        vm.fullScreenMode == FullScreenMode.KEYBOARD -> FullScreenKeyboardJoystick(vm)
+                        vm.fullScreenMode == FullScreenMode.TOUCHPAD -> FullScreenTouchpad(vm)
+                        vm.irSetupState != null -> IrSetupScreen(vm)
+                        else -> when (tab) {
+                            0 -> RemoteTab(
+                                vm = vm,
+                                onOpenDevices = { tab = 1 },
+                                onOpenSettings = { tab = 5 }
+                            )
+                            1 -> MyDevicePanel(vm)
+                            2 -> TouchpadTab(vm)
+                            3 -> KeyboardTab(vm)
+                            4 -> PcToolsTab(vm)
+                            else -> SettingsTab(vm)
                         }
                     }
                 }
             }
         }
+    }
 }
 
 @Composable
@@ -236,6 +221,7 @@ fun UpdateModalDialog(vm: RemoteViewModel) {
     val locked = vm.updatingApp
     AlertDialog(
         onDismissRequest = { if (!locked) vm.dismissUpdateModal() },
+        modifier = Modifier.border(1.dp, GlassBorder, RoundedCornerShape(26.dp)),
         properties = DialogProperties(
             dismissOnBackPress = !locked,
             dismissOnClickOutside = !locked
@@ -317,7 +303,9 @@ fun PairingDialog(vm: RemoteViewModel) {
     val rotate180 = LocalRotateUi180.current
     AlertDialog(
         onDismissRequest = { vm.cancelPairing() },
-        modifier = Modifier.graphicsLayer { rotationZ = if (rotate180) 180f else 0f },
+        modifier = Modifier
+            .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
+            .border(1.dp, GlassBorder, RoundedCornerShape(24.dp)),
         containerColor = PanelElevated,
         shape = RoundedCornerShape(24.dp),
         title = { Text("Pair with the TV", color = TextMain, fontWeight = FontWeight.Bold) },
@@ -334,7 +322,7 @@ fun PairingDialog(vm: RemoteViewModel) {
                 if (vm.pairingError.isNotEmpty()) {
                     Text(
                         text = vm.pairingError,
-                        color = Danger,
+                        color = DangerText,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(top = 6.dp)
                     )
@@ -342,9 +330,13 @@ fun PairingDialog(vm: RemoteViewModel) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { vm.submitPairingCode(code) }) {
-                Text("Pair", color = Accent, fontWeight = FontWeight.SemiBold)
-            }
+            Key3D(
+                label = "Pair",
+                modifier = Modifier.width(96.dp),
+                base = Accent,
+                faceHeight = 38.dp,
+                fontSize = 13.sp
+            ) { vm.submitPairingCode(code) }
         },
         dismissButton = {
             TextButton(onClick = { vm.cancelPairing() }) {
@@ -355,7 +347,7 @@ fun PairingDialog(vm: RemoteViewModel) {
 }
 
 @Composable
-fun StatusBar(vm: RemoteViewModel) {
+fun StatusBar(vm: RemoteViewModel, tabTitle: String = "TV Remote") {
     val dot = when {
         vm.connected -> Good
         vm.status.startsWith("Failed") ||
@@ -365,21 +357,23 @@ fun StatusBar(vm: RemoteViewModel) {
         else -> Warn
     }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("TV Remote", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(tabTitle, color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.weight(1f))
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(Brush.verticalGradient(listOf(PanelElevated, Panel)))
-                .border(1.dp, RimHighlight, RoundedCornerShape(50))
+                .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)))
+                .border(1.dp, GlassBorder, RoundedCornerShape(50))
                 .clickable { vm.connect() }
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(modifier = Modifier.size(10.dp).background(dot, CircleShape))
+            Box(modifier = Modifier.size(9.dp).background(dot, CircleShape))
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = vm.status,
@@ -388,7 +382,7 @@ fun StatusBar(vm: RemoteViewModel) {
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 190.dp)
+                modifier = Modifier.widthIn(max = 185.dp)
             )
         }
     }
@@ -396,13 +390,12 @@ fun StatusBar(vm: RemoteViewModel) {
 
 @Composable
 private fun NavTabIcon(index: Int, tint: Color) {
-    Canvas(modifier = Modifier.size(22.dp)) {
+    Canvas(modifier = Modifier.size(20.dp)) {
         val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         val w = size.width
         val h = size.height
         when (index) {
             0 -> {
-                // Remote silhouette with power dot and D-pad cross
                 drawRoundRect(
                     color = tint,
                     topLeft = Offset(w * 0.23f, h * 0.08f),
@@ -415,7 +408,6 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 drawLine(tint, Offset(w * 0.50f, h * 0.40f), Offset(w * 0.50f, h * 0.68f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
             }
             1 -> {
-                // Saved devices / TV display with stand
                 drawRoundRect(
                     color = tint,
                     topLeft = Offset(w * 0.10f, h * 0.16f),
@@ -429,7 +421,6 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 drawCircle(color = tint, radius = 1.6.dp.toPx(), center = Offset(w * 0.66f, h * 0.43f))
             }
             2 -> {
-                // Trackpad with split bottom buttons and pointer cursor
                 drawRoundRect(
                     color = tint,
                     topLeft = Offset(w * 0.10f, h * 0.14f),
@@ -452,7 +443,6 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 drawPath(path = cursor, color = tint)
             }
             3 -> {
-                // Keyboard frame with keys and spacebar
                 drawRoundRect(
                     color = tint,
                     topLeft = Offset(w * 0.08f, h * 0.20f),
@@ -469,7 +459,6 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 drawLine(tint, Offset(w * 0.28f, h * 0.66f), Offset(w * 0.72f, h * 0.66f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
             }
             4 -> {
-                // Webcam lens + stand (PC Tools)
                 val c = Offset(w * 0.50f, h * 0.42f)
                 drawCircle(color = tint, radius = w * 0.30f, center = c, style = stroke)
                 drawCircle(color = tint, radius = w * 0.12f, center = c)
@@ -477,7 +466,6 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 drawLine(tint, Offset(w * 0.28f, h * 0.86f), Offset(w * 0.72f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
             }
             else -> {
-                // Settings cog
                 val c = Offset(w * 0.5f, h * 0.5f)
                 drawCircle(color = tint, radius = w * 0.14f, center = c, style = stroke)
                 drawCircle(color = tint, radius = w * 0.32f, center = c, style = stroke)

@@ -58,7 +58,7 @@ private fun AcIrPanel(vm: RemoteViewModel) {
                 }
                 Text(
                     text = "${vm.acTempC}°C",
-                    color = Accent,
+                    color = AccentText,
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -86,8 +86,8 @@ private fun AcIrPanel(vm: RemoteViewModel) {
             Column(
                 modifier = Modifier
                     .weight(0.8f)
-                    .background(PanelElevated, RoundedCornerShape(16.dp))
-                    .border(1.dp, RimHighlight, RoundedCornerShape(16.dp))
+                    .background(GlassSurfaceElevated, RoundedCornerShape(16.dp))
+                    .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
                     .padding(vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {

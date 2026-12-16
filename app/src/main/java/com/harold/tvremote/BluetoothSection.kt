@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -55,7 +57,7 @@ fun BluetoothSection(vm: RemoteViewModel) {
             fontSize = 13.sp
         )
         if (!BluetoothSupport.hidAvailable) {
-            Text("This needs Android 9 or newer.", color = Danger, fontSize = 13.sp)
+            Text("This needs Android 9 or newer.", color = DangerText, fontSize = 13.sp)
             return@SectionCardPublic
         }
         val missing = BluetoothSupport.missingPermissions(ctx)
@@ -140,8 +142,9 @@ fun BluetoothSection(vm: RemoteViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(PanelElevated, rowShape)
-                            .border(1.dp, if (selected) Accent else BorderSubtle, rowShape)
+                            .clip(rowShape)
+                            .background(GlassSurface, rowShape)
+                            .border(1.dp, if (selected) DpadGlow else GlassBorder, rowShape)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -182,7 +185,7 @@ fun BluetoothSection(vm: RemoteViewModel) {
 }
 
 @Composable
-fun SectionCardPublic(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+fun SectionCardPublic(title: String, content: @Composable ColumnScope.() -> Unit) {
     Card3D(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 24.dp

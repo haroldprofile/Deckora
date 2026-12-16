@@ -1,8 +1,11 @@
 package com.harold.tvremote
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,11 +14,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,22 +30,136 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun RemoteTab(vm: RemoteViewModel) {
+fun RemoteTab(
+    vm: RemoteViewModel,
+    onOpenDevices: () -> Unit = {},
+    onOpenSettings: () -> Unit = {}
+) {
+    var showModeDialog by remember { mutableStateOf(false) }
+
+    if (showModeDialog) {
+        val rotate180 = LocalRotateUi180.current
+        AlertDialog(
+            onDismissRequest = { showModeDialog = false },
+            modifier = Modifier
+                .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
+                .border(1.dp, GlassBorder, RoundedCornerShape(24.dp)),
+            containerColor = PanelElevated,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Control target & mode", color = TextMain, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ConnectionMode.values().forEach { mode ->
+                        val active = vm.connectionMode == mode
+                        Key3D(
+                            label = if (active) "${mode.label} · Active" else mode.label,
+                            modifier = Modifier.fillMaxWidth(),
+                            base = if (active) Accent else KeyBase,
+                            faceHeight = 44.dp,
+                            fontSize = 13.sp
+                        ) {
+                            vm.selectMode(mode)
+                            showModeDialog = false
+                        }
+                    }
+                    Key3D(
+                        label = "Open Radar Device Scanner",
+                        modifier = Modifier.fillMaxWidth(),
+                        faceHeight = 42.dp,
+                        fontSize = 13.sp
+                    ) {
+                        showModeDialog = false
+                        onOpenDevices()
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showModeDialog = false
+                    onOpenSettings()
+                }) {
+                    Text("Settings", color = AccentText, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showModeDialog = false }) {
+                    Text("Close", color = TextDim)
+                }
+            }
+        )
+    }
+
+    val statusDotColor = when {
+        vm.connected -> Good
+        vm.status.startsWith("Failed") ||
+            vm.status.startsWith("TV denied") ||
+            vm.status.startsWith("No IR") ||
+            vm.status == "IR mode required" -> Danger
+        else -> Warn
+    }
+
+    val pillTitle = when (vm.connectionMode) {
+        ConnectionMode.WIFI -> "${vm.brand.label} · Wi-Fi"
+        ConnectionMode.WIFI_INPUT -> "${vm.wifiInputTarget.label} · ${vm.wifiInputTransport.label}"
+        ConnectionMode.BLUETOOTH -> "Bluetooth HID"
+        ConnectionMode.IR -> vm.selectedCustomIrRemote?.name ?: "${vm.irProfile.brand} · IR"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 4.dp),
+            .padding(horizontal = 18.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // ----- Hero Top Bar (Reference Image 1: Power + Pill Selector + Scanner/Cast) -----
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            GlassCircleButton(
+                onClick = { vm.key(RemoteKey.POWER) },
+                size = 48.dp,
+                glowColor = Danger,
+                contentDescription = "Power"
+            ) {
+                GlassIconPower(tint = DangerText, modifier = Modifier.size(20.dp))
+            }
+
+            GlassPillSelector(
+                title = pillTitle,
+                subtitle = vm.status,
+                statusColor = statusDotColor,
+                onClick = { showModeDialog = true }
+            )
+
+            GlassCircleButton(
+                onClick = onOpenDevices,
+                size = 48.dp,
+                glowColor = if (vm.connected) Good else DpadGlow,
+                contentDescription = "Scan devices"
+            ) { tint ->
+                GlassIconCast(tint = tint, modifier = Modifier.size(20.dp))
+            }
+        }
+
         vm.updateInfo?.let { info ->
             Card3D(
-                cornerRadius = 16.dp,
+                cornerRadius = 18.dp,
                 elevated = true,
                 accentBorder = Accent,
                 contentPadding = PaddingValues(12.dp),
@@ -75,62 +195,166 @@ fun RemoteTab(vm: RemoteViewModel) {
         } else if (vm.connectionMode == ConnectionMode.IR && vm.irCategory != ApplianceCategory.TV) {
             IrAppliancePanel(vm)
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Key3D("Power", Modifier.weight(1f), base = Danger) { vm.key(RemoteKey.POWER) }
-                Key3D("Home", Modifier.weight(1f)) { vm.key(RemoteKey.HOME) }
-                Key3D("Back", Modifier.weight(1f)) { vm.key(RemoteKey.BACK) }
-            }
+            // ----- Hero D-Pad Cluster: Vol Rocker + GlowingCircularDPad + Ch Rocker -----
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                GlassVerticalRocker(
+                    label = "Vol",
+                    onUp = { vm.key(RemoteKey.VOL_UP) },
+                    onDown = { vm.key(RemoteKey.VOL_DOWN) },
+                    modifier = Modifier.width(56.dp),
+                    height = 196.dp
+                )
 
-            DPad(vm)
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Rocker("Volume", Modifier.weight(1f), { vm.key(RemoteKey.VOL_UP) }, { vm.key(RemoteKey.VOL_DOWN) })
-                Column(
+                Box(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentAlignment = Alignment.Center
                 ) {
-                    Key3D("Mute", Modifier.fillMaxWidth(), faceHeight = 46.dp, fontSize = 14.sp) {
-                        vm.key(RemoteKey.MUTE)
-                    }
-                    Key3D("Menu", Modifier.fillMaxWidth(), faceHeight = 46.dp, fontSize = 14.sp) {
-                        vm.key(RemoteKey.MENU)
-                    }
-                    Key3D("Source", Modifier.fillMaxWidth(), faceHeight = 46.dp, fontSize = 14.sp) {
-                        vm.key(RemoteKey.SOURCE)
-                    }
+                    GlowingCircularDPad(
+                        onUp = { vm.key(RemoteKey.UP) },
+                        onDown = { vm.key(RemoteKey.DOWN) },
+                        onLeft = { vm.key(RemoteKey.LEFT) },
+                        onRight = { vm.key(RemoteKey.RIGHT) },
+                        onOk = { vm.key(RemoteKey.OK) },
+                        size = 206.dp
+                    )
                 }
-                Rocker("Channel", Modifier.weight(1f), { vm.key(RemoteKey.CH_UP) }, { vm.key(RemoteKey.CH_DOWN) })
+
+                GlassVerticalRocker(
+                    label = "Ch",
+                    onUp = { vm.key(RemoteKey.CH_UP) },
+                    onDown = { vm.key(RemoteKey.CH_DOWN) },
+                    modifier = Modifier.width(56.dp),
+                    height = 196.dp
+                )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Key3D("<<", Modifier.weight(1f), faceHeight = 46.dp) { vm.key(RemoteKey.REWIND) }
-                Key3D("Play", Modifier.weight(1f), faceHeight = 46.dp, fontSize = 14.sp) {
-                    vm.key(RemoteKey.PLAY)
+            // ----- Circular Glass Secondary Action Row (Back, Home, Menu, Mute, Source) -----
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SecondaryCircleAction("Back", { vm.key(RemoteKey.BACK) }) { tint ->
+                    GlassIconBack(tint)
                 }
-                Key3D("Pause", Modifier.weight(1f), faceHeight = 46.dp, fontSize = 14.sp) {
-                    vm.key(RemoteKey.PAUSE)
+                SecondaryCircleAction("Home", { vm.key(RemoteKey.HOME) }) { tint ->
+                    GlassIconHome(tint)
                 }
-                Key3D(">>", Modifier.weight(1f), faceHeight = 46.dp) { vm.key(RemoteKey.FAST_FORWARD) }
+                SecondaryCircleAction("Menu", { vm.key(RemoteKey.MENU) }) { tint ->
+                    GlassIconMenu(tint)
+                }
+                SecondaryCircleAction("Mute", { vm.key(RemoteKey.MUTE) }) { tint ->
+                    GlassIconMute(tint)
+                }
+                SecondaryCircleAction("Source", { vm.key(RemoteKey.SOURCE) }) { tint ->
+                    GlassIconSource(tint)
+                }
+            }
+
+            // ----- Frosted Media Transport Capsule (<<, Play, Pause, >>) -----
+            val pillShape = RoundedCornerShape(50)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(pillShape)
+                    .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)), pillShape)
+                    .border(1.dp, GlassBorder, pillShape)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MediaTransportPillButton("Rewind", { vm.key(RemoteKey.REWIND) }, Modifier.weight(1f)) { tint ->
+                    GlassIconRewind(tint)
+                }
+                MediaTransportPillButton("Play", { vm.key(RemoteKey.PLAY) }, Modifier.weight(1f)) { tint ->
+                    GlassIconPlay(tint)
+                }
+                MediaTransportPillButton("Pause", { vm.key(RemoteKey.PAUSE) }, Modifier.weight(1f)) { tint ->
+                    GlassIconPause(tint)
+                }
+                MediaTransportPillButton("Fast Forward", { vm.key(RemoteKey.FAST_FORWARD) }, Modifier.weight(1f)) { tint ->
+                    GlassIconFastForward(tint)
+                }
             }
 
             AdvancedControlsCard(vm)
 
             if (vm.connectionMode != ConnectionMode.IR) {
-                Text("My apps", color = TextDim, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("My apps", color = TextDim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 if (vm.apps.isEmpty()) {
-                    Text("No apps yet. Add one in Settings.", color = TextDim, fontSize = 13.sp)
-                }
-                vm.apps.toList().chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        pair.forEach { app ->
-                            Key3D(app.name, Modifier.weight(1f), base = Accent) { vm.launch(app) }
+                    Card3D(cornerRadius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+                        Text(
+                            "No apps yet. Add one in Settings.",
+                            color = TextDim,
+                            fontSize = 13.sp
+                        )
+                    }
+                } else {
+                    vm.apps.toList().chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            pair.forEach { app ->
+                                Key3D(app.name, Modifier.weight(1f), base = Accent, faceHeight = 48.dp) {
+                                    vm.launch(app)
+                                }
+                            }
+                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                         }
-                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun SecondaryCircleAction(
+    label: String,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        GlassCircleButton(
+            onClick = onClick,
+            size = 48.dp,
+            contentDescription = label
+        ) { tint ->
+            icon(tint)
+        }
+        Text(
+            text = label,
+            color = TextDim,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun MediaTransportPillButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: @Composable (Color) -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .semantics { contentDescription = label }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        icon(TextMain)
     }
 }
 
@@ -148,7 +372,7 @@ private fun IrHeaderCard(vm: RemoteViewModel) {
     }
 
     Card3D(
-        cornerRadius = 20.dp,
+        cornerRadius = 22.dp,
         elevated = true,
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -259,66 +483,6 @@ private fun CustomIrRemoteGrid(vm: RemoteViewModel, remote: CustomIrRemote) {
 }
 
 @Composable
-private fun DPad(vm: RemoteViewModel) {
-    Card3D(
-        cornerRadius = 32.dp,
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Spacer(modifier = Modifier.weight(1f))
-            Key3D("▲", Modifier.weight(1f), faceHeight = 62.dp, fontSize = 22.sp) {
-                vm.key(RemoteKey.UP)
-            }
-            Spacer(modifier = Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Key3D("◀", Modifier.weight(1f), faceHeight = 62.dp, fontSize = 22.sp) {
-                vm.key(RemoteKey.LEFT)
-            }
-            Key3D(
-                "OK",
-                Modifier.weight(1f),
-                base = Accent,
-                faceHeight = 62.dp,
-                shape = RoundedCornerShape(31.dp),
-                fontSize = 20.sp
-            ) { vm.key(RemoteKey.OK) }
-            Key3D("▶", Modifier.weight(1f), faceHeight = 62.dp, fontSize = 22.sp) {
-                vm.key(RemoteKey.RIGHT)
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Spacer(modifier = Modifier.weight(1f))
-            Key3D("▼", Modifier.weight(1f), faceHeight = 62.dp, fontSize = 22.sp) {
-                vm.key(RemoteKey.DOWN)
-            }
-            Spacer(modifier = Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun Rocker(title: String, modifier: Modifier, onUp: () -> Unit, onDown: () -> Unit) {
-    Card3D(
-        modifier = modifier,
-        cornerRadius = 24.dp,
-        contentPadding = PaddingValues(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Key3D("+", Modifier.fillMaxWidth(), faceHeight = 52.dp, fontSize = 24.sp, onClick = onUp)
-        Text(
-            text = title,
-            color = TextDim,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
-        Key3D("−", Modifier.fillMaxWidth(), faceHeight = 52.dp, fontSize = 24.sp, onClick = onDown)
-    }
-}
-
-@Composable
 private fun AdvancedControlsCard(vm: RemoteViewModel) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     SectionCardPublic("Advanced controls") {
@@ -336,7 +500,7 @@ private fun AdvancedControlsCard(vm: RemoteViewModel) {
             )
             Text(
                 text = if (expanded) "Hide" else "Show",
-                color = Accent,
+                color = AccentText,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             )

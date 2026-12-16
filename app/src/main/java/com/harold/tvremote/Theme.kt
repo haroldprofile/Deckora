@@ -10,6 +10,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import kotlin.math.pow
 
 @Immutable
 data class TvPalette(
@@ -25,40 +26,65 @@ data class TvPalette(
     val warn: Color,
     val textMain: Color,
     val textDim: Color,
-    val borderSubtle: Color
+    val borderSubtle: Color,
+    val ambientGlow: Color = if (isDark) Color(0x38FF5A26) else Color(0x241E56D9),
+    val glassSurface: Color = panel,
+    val glassSurfaceElevated: Color = panelElevated,
+    val glassBorder: Color = borderSubtle,
+    val dpadGlow: Color = accent,
+    val navBarGlass: Color = panel,
+    val accentText: Color = accent,
+    val dangerText: Color = danger
 )
 
-// Slate body, lighter slate keys, one teal accent and a coral power key.
+// Deep obsidian glassmorphism with warm burnt-orange glow & contrast-safe surface accent.
 val DarkTvPalette = TvPalette(
     isDark = true,
-    bgTop = Color(0xFF262D40),
-    bgBottom = Color(0xFF171C2A),
-    panel = Color(0xFF2E3650),
-    panelElevated = Color(0xFF36405E),
-    keyBase = Color(0xFF414D6E),
-    accent = Color(0xFF22A99A),
-    danger = Color(0xFFD9515D),
-    good = Color(0xFF4CD58A),
-    warn = Color(0xFFF2B04C),
-    textMain = Color(0xFFF1F3F8),
-    textDim = Color(0xFFA6AEC6),
-    borderSubtle = Color.White.copy(alpha = 0.10f)
+    bgTop = Color(0xFF0E1015),
+    bgBottom = Color(0xFF141720),
+    panel = Color(0xCC1B1E26),
+    panelElevated = Color(0xD9242834),
+    keyBase = Color(0xE6282C38),
+    accent = Color(0xFFC93B10),
+    danger = Color(0xFFC82E37),
+    good = Color(0xFF3DD68C),
+    warn = Color(0xFFF5A623),
+    textMain = Color(0xFFF5F7FA),
+    textDim = Color(0xFF9AA3B5),
+    borderSubtle = Color(0x26FFFFFF),
+    ambientGlow = Color(0x38FF5A26),
+    glassSurface = Color(0xB81E222B),
+    glassSurfaceElevated = Color(0xD9282D3B),
+    glassBorder = Color(0x2EFFFFFF),
+    dpadGlow = Color(0xFFFF5A26),
+    navBarGlass = Color(0xE6151821),
+    accentText = Color(0xFFFF7A4D),
+    dangerText = Color(0xFFFF6B70)
 )
 
+// Soft porcelain-white frosted glassmorphism with sapphire active highlights.
 val LightTvPalette = TvPalette(
     isDark = false,
-    bgTop = Color(0xFFF0F4FA),
-    bgBottom = Color(0xFFDFE6F2),
-    panel = Color(0xFFFFFFFF),
-    panelElevated = Color(0xFFE9EFF8),
-    keyBase = Color(0xFFD2DBE9),
-    accent = Color(0xFF1A9688),
-    danger = Color(0xFFD14552),
-    good = Color(0xFF23A460),
-    warn = Color(0xFFC9851A),
-    textMain = Color(0xFF172033),
-    textDim = Color(0xFF56627C),
-    borderSubtle = Color(0x14172033)
+    bgTop = Color(0xFFF4F6FB),
+    bgBottom = Color(0xFFE7ECF5),
+    panel = Color(0xD9FFFFFF),
+    panelElevated = Color(0xF0FFFFFF),
+    keyBase = Color(0xE6EEF2F8),
+    accent = Color(0xFF1E56D9),
+    danger = Color(0xFFC82838),
+    good = Color(0xFF127444),
+    warn = Color(0xFF9A5D00),
+    textMain = Color(0xFF141C2E),
+    textDim = Color(0xFF535E76),
+    borderSubtle = Color(0x1F141C2E),
+    ambientGlow = Color(0x241E56D9),
+    glassSurface = Color(0xCCFFFFFF),
+    glassSurfaceElevated = Color(0xF0FFFFFF),
+    glassBorder = Color(0xF2FFFFFF),
+    dpadGlow = Color(0xFF3B76F6),
+    navBarGlass = Color(0xE6F4F7FC),
+    accentText = Color(0xFF1E56D9),
+    dangerText = Color(0xFFC42434)
 )
 
 val LocalTvPalette = staticCompositionLocalOf { DarkTvPalette }
@@ -84,6 +110,12 @@ val Accent: Color
 val Danger: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.danger
 
+val AccentText: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.accentText
+
+val DangerText: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.dangerText
+
 val Good: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.good
 
@@ -99,19 +131,65 @@ val TextDim: Color
 val BorderSubtle: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.borderSubtle
 
+val AmbientGlow: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.ambientGlow
+
+val GlassSurface: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.glassSurface
+
+val GlassSurfaceElevated: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.glassSurfaceElevated
+
+val GlassBorder: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.glassBorder
+
+val DpadGlow: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.dpadGlow
+
+val NavBarGlass: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.navBarGlass
+
 val RimHighlight: Color
-    @Composable @ReadOnlyComposable get() = if (LocalTvPalette.current.isDark) {
-        Color.White.copy(alpha = 0.16f)
-    } else {
-        Color.White.copy(alpha = 0.85f)
-    }
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.glassBorder
 
 val DepthShadow: Color
     @Composable @ReadOnlyComposable get() = if (LocalTvPalette.current.isDark) {
-        Color(0xFF0E121D)
+        Color(0xFF07090D)
     } else {
-        Color(0xFFBCC8DC)
+        Color(0xFFC7D2E4)
     }
+
+/** Composites [foreground] over opaque [background] for accurate luminance & WCAG checks. */
+internal fun compositeOverOpaque(foreground: Color, background: Color): Color {
+    val a = foreground.alpha.coerceIn(0f, 1f)
+    val inv = 1f - a
+    return Color(
+        red = foreground.red * a + background.red * inv,
+        green = foreground.green * a + background.green * inv,
+        blue = foreground.blue * a + background.blue * inv,
+        alpha = 1f
+    )
+}
+
+/** WCAG 2.1 sRGB relative luminance in [0, 1]. */
+internal fun wcagRelativeLuminance(color: Color): Double {
+    fun linearize(channel: Float): Double {
+        val c = channel.toDouble().coerceIn(0.0, 1.0)
+        return if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+    }
+    return 0.2126 * linearize(color.red) +
+        0.7152 * linearize(color.green) +
+        0.0722 * linearize(color.blue)
+}
+
+/** WCAG 2.1 contrast ratio in [1.0, 21.0]. */
+internal fun wcagContrastRatio(foreground: Color, background: Color): Double {
+    val l1 = wcagRelativeLuminance(foreground)
+    val l2 = wcagRelativeLuminance(background)
+    val bright = maxOf(l1, l2)
+    val dark = minOf(l1, l2)
+    return (bright + 0.05) / (dark + 0.05)
+}
 
 @Composable
 fun TvTheme(

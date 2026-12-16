@@ -71,72 +71,73 @@ fun IrSetupScreen(vm: RemoteViewModel) {
         IrSetupStep.TEST_TEMPLATE -> "Test template"
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(BgTop, BgBottom)))
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Card3D(
-            elevated = true,
-            cornerRadius = 20.dp,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+    GlassScaffoldBackground {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Card3D(
+                elevated = true,
+                cornerRadius = 20.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Key3D(
-                    label = if (state.step == IrSetupStep.CATEGORY) "Close" else "Back",
-                    modifier = Modifier.width(78.dp),
-                    faceHeight = 38.dp,
-                    fontSize = 13.sp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    vm.goBackIrSetup()
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = stepTitle,
-                        color = TextMain,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Badge3D(text = "Step $stepNumber / 3", tone = Accent)
-                }
-                Key3D(
-                    label = "Done",
-                    modifier = Modifier.width(72.dp),
-                    base = KeyBase,
-                    faceHeight = 38.dp,
-                    fontSize = 13.sp
-                ) {
-                    vm.closeIrSetup()
+                    Key3D(
+                        label = if (state.step == IrSetupStep.CATEGORY) "Close" else "Back",
+                        modifier = Modifier.width(78.dp),
+                        faceHeight = 38.dp,
+                        fontSize = 13.sp
+                    ) {
+                        vm.goBackIrSetup()
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = stepTitle,
+                            color = TextMain,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Badge3D(text = "Step $stepNumber / 3", tone = Accent)
+                    }
+                    Key3D(
+                        label = "Done",
+                        modifier = Modifier.width(72.dp),
+                        base = KeyBase,
+                        faceHeight = 38.dp,
+                        fontSize = 13.sp
+                    ) {
+                        vm.closeIrSetup()
+                    }
                 }
             }
-        }
 
-        when (state.step) {
-            IrSetupStep.CATEGORY -> CategoryStepView(
-                selectedCategory = state.category,
-                onSelectCategory = { vm.selectIrSetupCategory(it) }
-            )
-            IrSetupStep.BRAND -> BrandStepView(
-                state = state,
-                onSearchChange = { vm.updateIrSetupSearch(it) },
-                onSelectBrand = { vm.selectIrSetupBrand(it) }
-            )
-            IrSetupStep.TEST_TEMPLATE -> TestTemplateStepView(
-                vm = vm,
-                state = state
-            )
+            when (state.step) {
+                IrSetupStep.CATEGORY -> CategoryStepView(
+                    selectedCategory = state.category,
+                    onSelectCategory = { vm.selectIrSetupCategory(it) }
+                )
+                IrSetupStep.BRAND -> BrandStepView(
+                    state = state,
+                    onSearchChange = { vm.updateIrSetupSearch(it) },
+                    onSelectBrand = { vm.selectIrSetupBrand(it) }
+                )
+                IrSetupStep.TEST_TEMPLATE -> TestTemplateStepView(
+                    vm = vm,
+                    state = state
+                )
+            }
         }
     }
 }
@@ -200,11 +201,11 @@ private fun CategoryCard3D(
     val context = LocalContext.current
     val shape = RoundedCornerShape(22.dp)
 
-    val faceBase = if (selected) lerp(PanelElevated, Accent, if (isDark) 0.22f else 0.14f) else PanelElevated
-    val faceTop = lerp(faceBase, Color.White, if (isDark) 0.08f else 0.35f)
-    val sideColor = lerp(faceBase, Color.Black, if (isDark) 0.50f else 0.22f)
-    val borderColor = if (selected) Accent else RimHighlight
-    val iconColor = if (selected) Accent else TextMain
+    val faceBase = if (selected) lerp(GlassSurfaceElevated, Accent, if (isDark) 0.22f else 0.12f) else GlassSurface
+    val faceTop = lerp(faceBase, Color.White, if (isDark) 0.08f else 0.30f)
+    val sideColor = lerp(faceBase, Color.Black, if (isDark) 0.50f else 0.16f)
+    val borderColor = if (selected) DpadGlow else GlassBorder
+    val iconColor = if (selected) DpadGlow else TextMain
     val cardHeight = 148.dp
 
     Box(modifier = modifier.height(cardHeight + depth)) {
@@ -235,7 +236,7 @@ private fun CategoryCard3D(
             Appliance3DIcon(
                 category = category,
                 tint = iconColor,
-                accent = Accent,
+                accent = AccentText,
                 modifier = Modifier.size(54.dp)
             )
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

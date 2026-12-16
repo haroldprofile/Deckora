@@ -23,11 +23,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -38,9 +38,61 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal fun resolveKeyLabelColor(resolvedBase: Color, palette: TvPalette): Color {
+    val opaqueBase = compositeOverOpaque(resolvedBase, palette.bgBottom)
+    val darkText = Color(0xFF141C2E)
+    return if (wcagRelativeLuminance(opaqueBase) > 0.30) darkText else Color.White
+}
+
 /**
- * A raised key: a dark base underneath and a lighter face on top.
- * Pressing it pushes the face down into the base and gives a small vibration.
+ * Resolves the top specular gradient color of a [Key3D] button while capping white-lerp on
+ * filled dark/colored buttons (`<= 0.12f` dark, `<= 0.14f` light) and enforcing >= 4.5:1 WCAG AA
+ * contrast against [labelColor].
+ */
+internal fun resolveKeyFaceTop(
+    resolvedBase: Color,
+    palette: TvPalette,
+    labelColor: Color
+): Color {
+    val opaqueBase = compositeOverOpaque(resolvedBase, palette.bgBottom)
+    val initialMix = when {
+        palette.isDark -> 0.12f
+        labelColor == Color.White -> 0.14f
+        else -> 0.34f
+    }
+    var mix = initialMix
+    while (mix > 0f) {
+        val candidate = lerp(resolvedBase, Color.White, mix)
+        val opaqueCandidate = compositeOverOpaque(candidate, palette.bgBottom)
+        if (wcagContrastRatio(labelColor, opaqueCandidate) >= 4.55 ||
+            wcagContrastRatio(labelColor, opaqueBase) < 4.55
+        ) {
+            return candidate
+        }
+        mix = (mix - 0.02f).coerceAtLeast(0f)
+    }
+    return resolvedBase
+}
+
+internal fun resolveBadgeTextColor(tone: Color, palette: TvPalette): Color {
+    val bgTop = lerp(tone.copy(alpha = if (palette.isDark) 0.24f else 0.16f), Color.White, 0.06f)
+    val effectiveBg = compositeOverOpaque(bgTop, compositeOverOpaque(palette.panel, palette.bgBottom))
+    val candidate = if (palette.isDark) {
+        lerp(tone, Color.White, 0.55f)
+    } else {
+        lerp(tone, Color.Black, 0.25f)
+    }
+    if (wcagContrastRatio(candidate, effectiveBg) >= 4.5) return candidate
+    return if (wcagContrastRatio(palette.textMain, effectiveBg) >= wcagContrastRatio(Color.White, effectiveBg)) {
+        palette.textMain
+    } else {
+        Color.White
+    }
+}
+
+/**
+ * A raised glassmorphic key: translucent beveled face with specular rim highlight and subtle
+ * bottom depth ledge. Pressing pushes the face down with haptic feedback.
  */
 @Composable
 fun Key3D(
@@ -52,19 +104,29 @@ fun Key3D(
     fontSize: TextUnit = 16.sp,
     onClick: () -> Unit
 ) {
+    val palette = LocalTvPalette.current
     val resolvedBase = if (base == Color.Unspecified) KeyBase else base
-    val isDark = LocalTvPalette.current.isDark
+    val isDark = palette.isDark
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val depth = 6.dp
+    val depth = 4.dp
     val travel by animateDpAsState(if (pressed) depth else 0.dp, label = "keyTravel")
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
-    val faceTop = lerp(resolvedBase, Color.White, if (isDark) 0.22f else 0.35f)
-    val sideColor = lerp(resolvedBase, Color.Black, if (isDark) 0.50f else 0.28f)
-    val labelColor = if (resolvedBase.luminance() > 0.45f) Color(0xFF172033) else Color.White
-    val borderColor = if (resolvedBase.luminance() > 0.45f) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f)
+    val labelColor = resolveKeyLabelColor(resolvedBase, palette)
+    val faceTop = resolveKeyFaceTop(resolvedBase, palette, labelColor)
+    val sideColor = if (isDark) {
+        lerp(resolvedBase, Color.Black, 0.58f).copy(alpha = 0.92f)
+    } else {
+        lerp(resolvedBase, DepthShadow, 0.55f)
+    }
+    val rimBrush = Brush.verticalGradient(
+        listOf(
+            if (isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.92f),
+            if (isDark) Color.White.copy(alpha = 0.06f) else palette.borderSubtle
+        )
+    )
 
     Box(modifier = modifier.height(faceHeight + depth)) {
         Box(
@@ -79,8 +141,9 @@ fun Key3D(
                 .fillMaxWidth()
                 .height(faceHeight)
                 .offset(y = travel)
+                .clip(shape)
                 .background(Brush.verticalGradient(listOf(faceTop, resolvedBase)), shape)
-                .border(1.dp, borderColor, shape)
+                .border(1.dp, rimBrush, shape)
                 .clickable(interactionSource = interaction, indication = null) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     Haptics.vibrateTap(context)
@@ -102,8 +165,8 @@ fun Key3D(
 }
 
 /**
- * Elevated 3D panel surface with a subtle top-rim highlight, vertical surface gradient,
- * and crisp bottom depth rim for cohesive modern 3D card styling.
+ * Frosted glassmorphic card surface with specular top-left rim highlight, translucent gradient,
+ * and soft ambient depth shadow.
  */
 @Composable
 fun Card3D(
@@ -116,26 +179,27 @@ fun Card3D(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val isDark = LocalTvPalette.current.isDark
-    val topColor = if (elevated) {
-        lerp(PanelElevated, Color.White, if (isDark) 0.06f else 0.35f)
-    } else {
-        lerp(Panel, Color.White, if (isDark) 0.04f else 0.20f)
-    }
-    val bottomColor = if (elevated) Panel else lerp(Panel, DepthShadow, if (isDark) 0.22f else 0.08f)
+    val palette = LocalTvPalette.current
+    val isDark = palette.isDark
+    val topColor = if (elevated) GlassSurfaceElevated else GlassSurface
+    val bottomColor = if (elevated) PanelElevated else Panel
     val rimBrush = Brush.verticalGradient(
         listOf(
             accentBorder ?: RimHighlight,
-            accentBorder?.copy(alpha = 0.45f) ?: BorderSubtle
+            accentBorder?.copy(alpha = 0.40f) ?: BorderSubtle
         )
     )
-    val ledgeColor = lerp(bottomColor, Color.Black, if (isDark) 0.42f else 0.16f)
+    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.55f) else DepthShadow.copy(alpha = 0.65f)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(ledgeColor, shape)
-            .padding(bottom = 3.dp)
+            .shadow(
+                elevation = if (elevated) 10.dp else 6.dp,
+                shape = shape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor
+            )
     ) {
         Column(
             modifier = Modifier
@@ -151,7 +215,7 @@ fun Card3D(
 }
 
 /**
- * Compact tactile 3D status/count badge pill.
+ * Compact glassmorphic status/count badge pill with contrast-verified label color.
  */
 @Composable
 fun Badge3D(
@@ -160,11 +224,12 @@ fun Badge3D(
     tone: Color = Accent,
     textColor: Color? = null
 ) {
-    val isDark = LocalTvPalette.current.isDark
+    val palette = LocalTvPalette.current
+    val isDark = palette.isDark
     val pillShape = RoundedCornerShape(50)
-    val bgTop = lerp(tone.copy(alpha = if (isDark) 0.26f else 0.16f), Color.White, 0.06f)
-    val bgBottom = tone.copy(alpha = if (isDark) 0.16f else 0.10f)
-    val resolvedTextColor = textColor ?: if (isDark) lerp(tone, Color.White, 0.45f) else lerp(tone, Color.Black, 0.20f)
+    val bgTop = lerp(tone.copy(alpha = if (isDark) 0.24f else 0.16f), Color.White, 0.06f)
+    val bgBottom = tone.copy(alpha = if (isDark) 0.14f else 0.10f)
+    val resolvedTextColor = textColor ?: resolveBadgeTextColor(tone, palette)
 
     Box(
         modifier = modifier

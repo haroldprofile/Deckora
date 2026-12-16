@@ -20,11 +20,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -49,8 +49,8 @@ fun FullScreenTouchpad(vm: RemoteViewModel) {
 private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
     var cursorMode by rememberSaveable { mutableStateOf(true) }
     var showTuning by rememberSaveable { mutableStateOf(false) }
-    val isBluetooth = vm.connectionMode == ConnectionMode.BLUETOOTH
-    val padShape = RoundedCornerShape(if (fullScreen) 22.dp else 28.dp)
+    val pcInput = vm.supportsPcInput
+    val padShape = RoundedCornerShape(if (fullScreen) 24.dp else 28.dp)
 
     Column(
         modifier = Modifier
@@ -61,7 +61,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
             ),
         verticalArrangement = Arrangement.spacedBy(if (fullScreen) 8.dp else 10.dp)
     ) {
-        // ----- Top action bar: Mode toggle + Full screen toggle (+ tuning toggle in BT) -----
+        // ----- Top action bar: Mode toggle + Full screen toggle (+ tuning toggle for PC/Android input) -----
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (fullScreen) {
                 Key3D(
@@ -73,7 +73,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                 ) { vm.setFullScreen(FullScreenMode.NONE) }
             }
             Key3D(
-                if (isBluetooth) "PC Mouse" else "Cursor",
+                if (pcInput) "PC Mouse" else "Cursor",
                 Modifier.weight(1f),
                 base = if (cursorMode) Accent else KeyBase,
                 faceHeight = 40.dp,
@@ -86,7 +86,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                 faceHeight = 40.dp,
                 fontSize = 13.sp
             ) { cursorMode = false }
-            if (isBluetooth) {
+            if (pcInput) {
                 Key3D(
                     if (showTuning) "DPI ▲" else "DPI ▼",
                     Modifier.width(72.dp),
@@ -107,9 +107,9 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
         }
 
         // Collapsible DPI & Drag Lock panel so it never crowds out the click & volume rows
-        if (isBluetooth) {
+        if (pcInput) {
             AnimatedVisibility(visible = showTuning) {
-                Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+                Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -128,21 +128,31 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Drag lock (hold left click while moving)", color = TextDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Text(
+                            "Drag lock (hold left click while moving)",
+                            color = TextDim,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f)
+                        )
                         Switch(checked = vm.dragLock, onCheckedChange = { vm.toggleDragLock() })
                     }
                 }
             }
         }
 
-        // ----- Flexible 3D Trackpad surface (weight(1f) ONLY — never fixed height!) -----
+        // ----- Flexible Frosted Glass Trackpad surface (weight(1f) ONLY) -----
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(PanelElevated, Panel)), padShape)
-                .border(1.5.dp, if (vm.dragLock) Accent else BorderSubtle, padShape)
-                .pointerInput(cursorMode, isBluetooth) {
+                .clip(padShape)
+                .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)), padShape)
+                .border(
+                    width = if (vm.dragLock) 1.5.dp else 1.dp,
+                    color = if (vm.dragLock) DpadGlow else GlassBorder,
+                    shape = padShape
+                )
+                .pointerInput(cursorMode, pcInput) {
                     val keyStep = 28.dp.toPx()
                     val scrollStep = 18.dp.toPx()
                     val touchSlop = 6.dp.toPx()
@@ -157,7 +167,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                         var maxPointers = 1
                         var dragStarted = false
 
-                        if (cursorMode && isBluetooth && vm.dragLock) {
+                        if (cursorMode && pcInput && vm.dragLock) {
                             vm.mouseDown(HidKeyMap.MOUSE_LEFT)
                             dragStarted = true
                         }
@@ -168,7 +178,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                             if (pressed.isEmpty()) break
                             if (pressed.size > maxPointers) maxPointers = pressed.size
 
-                            if (pressed.size >= 2 && cursorMode && isBluetooth) {
+                            if (pressed.size >= 2 && cursorMode && pcInput) {
                                 moved = true
                                 val avgDy = pressed.map { it.position.y - it.previousPosition.y }.average().toFloat()
                                 pressed.forEach { it.consume() }
@@ -219,7 +229,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                             vm.mouseUp()
                         } else if (!moved && maxPointers == 1) {
                             val elapsed = System.currentTimeMillis() - downTime
-                            if (cursorMode && isBluetooth) {
+                            if (cursorMode && pcInput) {
                                 if (elapsed >= 450L) {
                                     vm.mouseClick(HidKeyMap.MOUSE_RIGHT)
                                 } else {
@@ -235,7 +245,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
         ) {
             Text(
                 text = when {
-                    cursorMode && isBluetooth ->
+                    cursorMode && pcInput ->
                         "1 finger: move cursor · 2 fingers: scroll\nTap: Left click · Hold: Right click"
                     cursorMode ->
                         "Slide to move the cursor\nTap for OK, hold for Back"
@@ -248,7 +258,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
             )
         }
 
-        // ----- Always-visible Left / Middle / Right click + Scroll dock (compact in full screen) -----
+        // ----- Always-visible Left / Middle / Right click + Scroll dock -----
         if (cursorMode) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Key3D(
@@ -257,7 +267,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                     faceHeight = if (fullScreen) 40.dp else 44.dp,
                     fontSize = 13.sp
                 ) {
-                    if (isBluetooth) vm.mouseClick(HidKeyMap.MOUSE_LEFT) else vm.key(RemoteKey.OK)
+                    if (pcInput) vm.mouseClick(HidKeyMap.MOUSE_LEFT) else vm.key(RemoteKey.OK)
                 }
                 Key3D(
                     "Middle",
@@ -265,7 +275,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                     faceHeight = if (fullScreen) 40.dp else 44.dp,
                     fontSize = 13.sp
                 ) {
-                    if (isBluetooth) vm.mouseClick(HidKeyMap.MOUSE_MIDDLE) else vm.key(RemoteKey.MENU)
+                    if (pcInput) vm.mouseClick(HidKeyMap.MOUSE_MIDDLE) else vm.key(RemoteKey.MENU)
                 }
                 Key3D(
                     "Right click",
@@ -273,14 +283,14 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                     faceHeight = if (fullScreen) 40.dp else 44.dp,
                     fontSize = 13.sp
                 ) {
-                    if (isBluetooth) vm.mouseClick(HidKeyMap.MOUSE_RIGHT) else vm.key(RemoteKey.BACK)
+                    if (pcInput) vm.mouseClick(HidKeyMap.MOUSE_RIGHT) else vm.key(RemoteKey.BACK)
                 }
             }
         }
 
         // ----- Always-visible Volume & Scroll bar -----
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (cursorMode && isBluetooth) {
+            if (cursorMode && pcInput) {
                 Key3D("Scr ▲", Modifier.weight(0.85f), faceHeight = 40.dp, fontSize = 12.sp) {
                     vm.mouseScroll(2)
                 }

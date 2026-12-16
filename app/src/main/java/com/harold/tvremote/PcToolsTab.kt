@@ -1,15 +1,20 @@
 package com.harold.tvremote
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +25,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -35,18 +43,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlin.concurrent.thread
 
 /**
- * PC Tools tab:
- * 1) Wi-Fi PC Webcam (Camera2 + HTTP MJPEG server inside a Foreground Service so it keeps
- *    streaming in the background and while the phone screen is locked).
- * 2) Wi-Fi Speaker (low-latency 48 kHz stereo UDP PCM receiver for PC -> Phone audio).
+ * Tools tab:
+ * 1) Phone Speaker Audio Bridge (Phone 2 media/system audio or mic -> Phone 1 speaker over Wi-Fi / Wi-Fi Direct / Bluetooth).
+ * 2) Android Input Receiver (accepts remote keyboard/mouse input from another TvRemote phone).
+ * 3) Wi-Fi PC Webcam (Camera2 + HTTP MJPEG server inside Foreground Service).
+ * 4) Wi-Fi Speaker (PC -> Phone 48 kHz stereo UDP PCM receiver).
+ * 5) Other Phones (MJPEG Camera Viewer & Mic Intercom).
  */
 @Composable
 fun PcToolsTab(vm: RemoteViewModel) {
@@ -61,6 +76,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
     var micTargetIp by remember { mutableStateOf<String?>(null) }
     var micPackets by remember { mutableStateOf(0L) }
     var pendingMicPeer by remember { mutableStateOf<DiscoveredPcPeer?>(null) }
+    var pendingBridgeAction by remember { mutableStateOf<AudioInputSource?>(null) }
 
     var hasCameraPerm by remember {
         mutableStateOf(
@@ -79,6 +95,53 @@ fun PcToolsTab(vm: RemoteViewModel) {
             micSender = null
             micTargetIp = null
         }
+    }
+
+    val mediaProjectionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            vm.startAudioBridgeWithProjection(result.resultCode, data)
+        } else {
+            vm.onProjectionConsentDenied()
+        }
+    }
+
+    fun launchMediaProjectionConsent() {
+        if (!vm.supportsPlaybackCapture) {
+            vm.selectAudioInputSource(AudioInputSource.MEDIA_SYSTEM)
+            return
+        }
+        val mgr = ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (mgr == null) {
+            copiedMessage = "MediaProjection service is unavailable on this device."
+            return
+        }
+        mediaProjectionLauncher.launch(mgr.createScreenCaptureIntent())
+    }
+
+    val audioBridgePermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        hasMicPerm = results[Manifest.permission.RECORD_AUDIO] == true || vm.hasRecordAudioPermission()
+        val action = pendingBridgeAction
+        pendingBridgeAction = null
+        if (!hasMicPerm) {
+            vm.onAudioPermissionDenied(forPlaybackCapture = action == AudioInputSource.MEDIA_SYSTEM)
+            return@rememberLauncherForActivityResult
+        }
+        when (action) {
+            AudioInputSource.MICROPHONE -> vm.startPhone2Mic()
+            AudioInputSource.MEDIA_SYSTEM -> launchMediaProjectionConsent()
+            null -> Unit
+        }
+    }
+
+    val btAudioPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        vm.refreshBluetoothAudioSupport()
     }
 
     fun startMicToPeer(peer: DiscoveredPcPeer) {
@@ -117,6 +180,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
 
     LaunchedEffect(Unit) {
         PcToolsState.refreshLocalIp()
+        vm.refreshBluetoothAudioSupport()
     }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -141,6 +205,9 @@ fun PcToolsTab(vm: RemoteViewModel) {
 
     val webcamOn = PcToolsState.webcamRunning
     val speakerOn = PcToolsState.speakerRunning
+    val btSpeakerOn = PcToolsState.btSpeakerRunning
+    val senderOn = PcToolsState.audioSenderRunning
+    val receiverOn = PcToolsState.inputReceiverRunning
     val phoneIp = PcToolsState.localIp
 
     Column(
@@ -150,20 +217,347 @@ fun PcToolsTab(vm: RemoteViewModel) {
             .padding(horizontal = 18.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (copiedMessage.isNotEmpty() || PcToolsState.statusMessage.isNotEmpty()) {
-            val bannerShape = RoundedCornerShape(14.dp)
+        val bannerMsg = copiedMessage.ifEmpty {
+            vm.audioBridgeNotice.ifEmpty { PcToolsState.statusMessage }
+        }
+        if (bannerMsg.isNotEmpty()) {
+            val bannerShape = RoundedCornerShape(16.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(PanelElevated, bannerShape)
-                    .border(1.dp, BorderSubtle, bannerShape)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .background(GlassSurfaceElevated, bannerShape)
+                    .border(1.dp, GlassBorder, bannerShape)
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
                 Text(
-                    text = copiedMessage.ifEmpty { PcToolsState.statusMessage },
-                    color = Accent,
-                    fontSize = 12.sp
+                    text = bannerMsg,
+                    color = if (vm.audioBridgeNotice.isNotEmpty()) Warn else AccentText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
                 )
+            }
+        }
+
+        // ----- Card 0: Phone Speaker Audio Bridge (R2: Phone 2 -> Phone 1) -----
+        Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, elevated = true) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val bridgeLive = speakerOn || btSpeakerOn || senderOn
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .background(if (bridgeLive) Good else TextDim, CircleShape)
+                )
+                Text(
+                    text = "Phone Speaker Audio Bridge",
+                    color = TextMain,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Badge3D(
+                    text = when {
+                        senderOn -> "SENDING"
+                        speakerOn || btSpeakerOn -> "SPEAKER ON"
+                        else -> "READY"
+                    },
+                    tone = if (bridgeLive) Good else TextDim
+                )
+            }
+            Text(
+                text = "Route Phone 2's playing media/system audio or microphone to Phone 1's speaker over Wi-Fi, Wi-Fi Direct, or Bluetooth.",
+                color = TextDim,
+                fontSize = 12.sp
+            )
+
+            // Role Toggle: Phone 1 (Speaker Output) vs Phone 2 (Audio Input)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Key3D(
+                    label = "Phone 1 (Output)",
+                    modifier = Modifier.weight(1f),
+                    base = if (vm.audioBridgeRole == AudioBridgeRole.SPEAKER_OUTPUT) Accent else KeyBase,
+                    faceHeight = 42.dp,
+                    fontSize = 12.sp
+                ) { vm.selectAudioBridgeRole(AudioBridgeRole.SPEAKER_OUTPUT) }
+                Key3D(
+                    label = "Phone 2 (Input)",
+                    modifier = Modifier.weight(1f),
+                    base = if (vm.audioBridgeRole == AudioBridgeRole.AUDIO_INPUT) Accent else KeyBase,
+                    faceHeight = 42.dp,
+                    fontSize = 12.sp
+                ) { vm.selectAudioBridgeRole(AudioBridgeRole.AUDIO_INPUT) }
+            }
+
+            // Transport selector: Wi-Fi / Wi-Fi Direct / Bluetooth
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AudioTransport.values().forEach { tr ->
+                    Key3D(
+                        label = tr.label,
+                        modifier = Modifier.weight(1f),
+                        base = if (vm.audioTransport == tr) Accent else KeyBase,
+                        faceHeight = 38.dp,
+                        fontSize = 12.sp
+                    ) { vm.selectAudioTransport(tr) }
+                }
+            }
+
+            if (vm.audioTransport == AudioTransport.BLUETOOTH) {
+                val btInfo = vm.bluetoothAudioSupport
+                val infoShape = RoundedCornerShape(14.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(GlassSurface, infoShape)
+                        .border(1.dp, BorderSubtle, infoShape)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(btInfo.statusText.ifBlank { "Checking Bluetooth audio..." }, color = TextMain, fontSize = 12.sp)
+                    Text(btInfo.a2dpSinkUnsupportedReason, color = TextDim, fontSize = 11.sp)
+                    if (!btInfo.hasConnectPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Key3D("Grant Bluetooth Permission", Modifier.fillMaxWidth(), base = Accent, faceHeight = 38.dp, fontSize = 12.sp) {
+                            btAudioPermLauncher.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
+                        }
+                    }
+                    if (vm.audioBridgeRole == AudioBridgeRole.AUDIO_INPUT && btInfo.bondedDevices.isNotEmpty()) {
+                        Text("Select paired Phone 1:", color = TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        btInfo.bondedDevices.forEach { dev ->
+                            val selected = vm.audioTargetBtAddress.equals(dev.address, ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) Accent.copy(alpha = 0.22f) else PanelElevated)
+                                    .border(1.dp, if (selected) DpadGlow else BorderSubtle, RoundedCornerShape(10.dp))
+                                    .clickable { vm.updateAudioTargetBtAddress(dev.address) }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(dev.name, color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(dev.address, color = TextDim, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (vm.audioBridgeRole == AudioBridgeRole.SPEAKER_OUTPUT || vm.audioBridgeRole == AudioBridgeRole.IDLE) {
+                val listening = if (vm.audioTransport == AudioTransport.BLUETOOTH) btSpeakerOn else speakerOn
+                Key3D(
+                    label = if (listening) "Stop Phone 1 Speaker" else "Start Phone 1 Speaker (${vm.audioTransport.label})",
+                    modifier = Modifier.fillMaxWidth(),
+                    base = if (listening) Danger else Accent,
+                    faceHeight = 46.dp,
+                    fontSize = 13.sp
+                ) {
+                    if (listening) vm.stopPhone1Speaker() else vm.startPhone1Speaker()
+                }
+                if (listening) {
+                    val rxCount = if (vm.audioTransport == AudioTransport.BLUETOOTH) {
+                        PcToolsState.btSpeakerPackets
+                    } else {
+                        PcToolsState.audioPackets
+                    }
+                    val targetDesc = if (vm.audioTransport == AudioTransport.BLUETOOTH) {
+                        "Bluetooth RFCOMM Bridge"
+                    } else {
+                        "${phoneIp.ifBlank { "<phone-ip>" }}:${WifiAudioConfig.DEFAULT_PORT}"
+                    }
+                    Text(
+                        text = "Phone 1 Speaker active on $targetDesc · Packets: $rxCount",
+                        color = Good,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            if (vm.audioBridgeRole == AudioBridgeRole.AUDIO_INPUT) {
+                // Source selector: Playing Media / System Audio vs Microphone
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Key3D(
+                        label = "Media / System",
+                        modifier = Modifier.weight(1f),
+                        base = if (vm.audioInputSource == AudioInputSource.MEDIA_SYSTEM) Accent else KeyBase,
+                        faceHeight = 40.dp,
+                        fontSize = 12.sp
+                    ) { vm.selectAudioInputSource(AudioInputSource.MEDIA_SYSTEM) }
+                    Key3D(
+                        label = "Microphone",
+                        modifier = Modifier.weight(1f),
+                        base = if (vm.audioInputSource == AudioInputSource.MICROPHONE) Accent else KeyBase,
+                        faceHeight = 40.dp,
+                        fontSize = 12.sp
+                    ) { vm.selectAudioInputSource(AudioInputSource.MICROPHONE) }
+                }
+
+                if (vm.audioTransport != AudioTransport.BLUETOOTH) {
+                    OutlinedTextField(
+                        value = vm.audioTargetIp,
+                        onValueChange = { vm.updateAudioTargetIp(it) },
+                        label = { Text("Phone 1 Speaker IP address") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (peers.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            peers.take(3).forEach { peer ->
+                                Key3D(
+                                    label = peer.name.take(14),
+                                    modifier = Modifier.weight(1f),
+                                    base = if (vm.audioTargetIp == peer.ip) Accent else KeyBase,
+                                    faceHeight = 34.dp,
+                                    fontSize = 11.sp
+                                ) { vm.updateAudioTargetIp(peer.ip) }
+                            }
+                        }
+                    }
+                }
+
+                // App-capture restriction / permission status banner
+                val capStatus = vm.playbackCaptureStatus
+                if (vm.audioInputSource == AudioInputSource.MEDIA_SYSTEM &&
+                    (capStatus == PlaybackCaptureStatus.APP_CAPTURE_BLOCKED_OR_SILENT ||
+                        capStatus == PlaybackCaptureStatus.REQUIRES_ANDROID_10 ||
+                        capStatus == PlaybackCaptureStatus.PERMISSION_DENIED ||
+                        capStatus == PlaybackCaptureStatus.PROJECTION_STOPPED)
+                ) {
+                    val warnShape = RoundedCornerShape(14.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Warn.copy(alpha = 0.14f), warnShape)
+                            .border(1.dp, Warn.copy(alpha = 0.55f), warnShape)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(capStatus.message, color = TextMain, fontSize = 12.sp)
+                        Key3D(
+                            label = "Switch to Microphone instead",
+                            modifier = Modifier.fillMaxWidth(),
+                            faceHeight = 36.dp,
+                            fontSize = 12.sp
+                        ) { vm.selectAudioInputSource(AudioInputSource.MICROPHONE) }
+                    }
+                }
+
+                Key3D(
+                    label = if (senderOn) {
+                        "Stop Audio Stream (${PcToolsState.audioSentPackets} pkts)"
+                    } else if (vm.audioInputSource == AudioInputSource.MEDIA_SYSTEM) {
+                        "Start Media / System Audio"
+                    } else {
+                        "Start Microphone Stream"
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    base = if (senderOn) Danger else Accent,
+                    faceHeight = 46.dp,
+                    fontSize = 13.sp
+                ) {
+                    if (senderOn) {
+                        vm.stopPhone2AudioSender()
+                    } else {
+                        val needed = mutableListOf<String>()
+                        if (!vm.hasRecordAudioPermission()) needed.add(Manifest.permission.RECORD_AUDIO)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        if (vm.audioInputSource == AudioInputSource.MICROPHONE) {
+                            if (needed.isNotEmpty()) {
+                                pendingBridgeAction = AudioInputSource.MICROPHONE
+                                audioBridgePermLauncher.launch(needed.toTypedArray())
+                            } else {
+                                vm.startPhone2Mic()
+                            }
+                        } else {
+                            if (!vm.supportsPlaybackCapture) {
+                                vm.selectAudioInputSource(AudioInputSource.MEDIA_SYSTEM)
+                            } else if (needed.isNotEmpty()) {
+                                pendingBridgeAction = AudioInputSource.MEDIA_SYSTEM
+                                audioBridgePermLauncher.launch(needed.toTypedArray())
+                            } else {
+                                launchMediaProjectionConsent()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ----- Card 1: Android Input Receiver (R1: Receive Wi-Fi / Wi-Fi Direct KB & Mouse) -----
+        val lifecycleOwner = LocalLifecycleOwner.current
+        var accessibilityOn by remember(receiverOn) { mutableStateOf(RemoteInputAccessibilityService.isEnabled(ctx)) }
+        DisposableEffect(lifecycleOwner, ctx) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    accessibilityOn = RemoteInputAccessibilityService.isEnabled(ctx)
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .background(if (receiverOn) Good else TextDim, CircleShape)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Android Input Receiver",
+                        color = TextMain,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (receiverOn) {
+                            "Listening on ${phoneIp.ifBlank { "<ip>" }}:${PcToolsState.inputReceiverPort}"
+                        } else {
+                            "Let another TvRemote phone control this phone via Wi-Fi / Wi-Fi Direct"
+                        },
+                        color = TextDim,
+                        fontSize = 12.sp
+                    )
+                }
+                Switch(
+                    checked = receiverOn,
+                    onCheckedChange = { vm.toggleAndroidInputReceiver(it) }
+                )
+            }
+            OutlinedTextField(
+                value = vm.androidInputReceiverPin,
+                onValueChange = { vm.updateAndroidInputReceiverPin(it.take(8)) },
+                label = { Text("Receiver pairing PIN (optional)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (!accessibilityOn) {
+                Key3D(
+                    label = "Enable Remote Input Accessibility Service",
+                    modifier = Modifier.fillMaxWidth(),
+                    faceHeight = 40.dp,
+                    fontSize = 12.sp
+                ) {
+                    ctx.startActivity(
+                        Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            } else {
+                Text("Remote Input Accessibility Service is active.", color = Good, fontSize = 12.sp)
             }
         }
 
@@ -172,7 +566,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(PanelElevated, autoShape)
+                    .background(GlassSurfaceElevated, autoShape)
                     .border(1.dp, Accent.copy(alpha = 0.45f), autoShape)
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -188,7 +582,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
             }
         }
 
-        // ----- Card 1: Wi-Fi PC Webcam (Background / Lock-Screen Capable) -----
+        // ----- Card 2: Wi-Fi PC Webcam -----
         Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -213,12 +607,11 @@ fun PcToolsTab(vm: RemoteViewModel) {
                 )
             }
             Text(
-                text = "Streams Camera2 MJPEG over Wi-Fi inside a Foreground Service, so it keeps running in the background or when you lock your phone (Android keeps the camera indicator & notification visible).",
+                text = "Streams Camera2 MJPEG over Wi-Fi inside a Foreground Service, so it keeps running in the background or when you lock your phone.",
                 color = TextDim,
                 fontSize = 12.sp
             )
 
-            // Camera options: Front/Back + 480p/720p + Torch
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Key3D(
                     label = if (PcToolsState.frontCamera) "Front cam" else "Back cam",
@@ -285,7 +678,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(PanelElevated, boxShape)
+                    .background(GlassSurface, boxShape)
                     .border(1.dp, BorderSubtle, boxShape)
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -330,7 +723,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
             }
         }
 
-        // ----- Card 2: Wi-Fi Speaker (PC -> Phone Low-Latency Audio) -----
+        // ----- Card 3: Wi-Fi Speaker (PC -> Phone) -----
         Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -355,7 +748,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
                 )
             }
             Text(
-                text = "Standard Android blocks native Bluetooth speaker (A2DP Sink) mode on phones, so TvRemote receives 48 kHz stereo PCM audio over Wi-Fi instead. (Phone → Windows 11 PC audio already works via Windows Bluetooth settings.)",
+                text = "Receives 48 kHz stereo PCM audio from your PC over Wi-Fi (UDP ${WifiAudioConfig.DEFAULT_PORT}).",
                 color = TextDim,
                 fontSize = 12.sp
             )
@@ -388,14 +781,14 @@ fun PcToolsTab(vm: RemoteViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(PanelElevated, boxShape)
+                    .background(GlassSurface, boxShape)
                     .border(1.dp, BorderSubtle, boxShape)
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text("1-Click Windows Setup (Zero Extra Files):", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Open ${PcToolsState.webcamUrl()} in your PC browser and click \"Download 1-Click PC Speaker (.bat)\" — then double-click it. No repo or IP typing needed.",
+                    "Open ${PcToolsState.webcamUrl()} in your PC browser and click \"Download 1-Click PC Speaker (.bat)\" — then double-click it.",
                     color = TextDim,
                     fontSize = 11.sp
                 )
@@ -410,7 +803,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
             }
         }
 
-        // ----- Card 3: Android-to-Android Receiver (Camera Viewer) & Mic Intercom -----
+        // ----- Card 4: Other Phones (Camera Viewer & Mic Intercom) -----
         Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -439,7 +832,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
                 )
             }
             Text(
-                text = "Watch another Android phone's TvRemote camera or stream your microphone to another phone's Wi-Fi Speaker — no external files needed.",
+                text = "Watch another Android phone's TvRemote camera or stream your microphone to another phone's Wi-Fi Speaker.",
                 color = TextDim,
                 fontSize = 12.sp
             )
@@ -476,7 +869,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
-                Key3D("Connect", faceHeight = 44.dp, fontSize = 12.sp) {
+                Key3D("Connect", modifier = Modifier.width(96.dp), faceHeight = 44.dp, fontSize = 12.sp) {
                     val ip = manualPeerIp.trim()
                     if (ip.isNotEmpty()) {
                         val manual = DiscoveredPcPeer(
@@ -489,6 +882,9 @@ fun PcToolsTab(vm: RemoteViewModel) {
                         )
                         if (peers.none { it.ip == ip }) {
                             peers = listOf(manual) + peers
+                        }
+                        if (vm.audioBridgeRole == AudioBridgeRole.AUDIO_INPUT && vm.audioTargetIp.isBlank()) {
+                            vm.updateAudioTargetIp(ip)
                         }
                         manualPeerIp = ""
                     }
@@ -520,7 +916,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(PanelElevated, peerShape)
+                        .background(GlassSurface, peerShape)
                         .border(1.dp, BorderSubtle, peerShape)
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -573,7 +969,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
             }
         }
 
-        if (webcamOn || speakerOn) {
+        if (webcamOn || speakerOn || btSpeakerOn || senderOn || receiverOn) {
             Key3D("Stop all background PC tools", Modifier.fillMaxWidth(), base = Danger, faceHeight = 44.dp, fontSize = 13.sp) {
                 PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_STOP_ALL)
             }

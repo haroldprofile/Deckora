@@ -170,7 +170,9 @@ fun IrReplicateDialog(
                 importError = null
                 showImportDialog = false
             },
-            modifier = Modifier.graphicsLayer { rotationZ = if (rotate180) 180f else 0f },
+            modifier = Modifier
+                .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
+                .border(1.dp, GlassBorder, RoundedCornerShape(24.dp)),
             containerColor = PanelElevated,
             shape = RoundedCornerShape(24.dp),
             title = { Text("Import custom IR JSON", color = TextMain, fontWeight = FontWeight.Bold) },
@@ -188,7 +190,7 @@ fun IrReplicateDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (!importError.isNullOrEmpty()) {
-                        Text(importError!!, color = Danger, fontSize = 12.sp)
+                        Text(importError!!, color = DangerText, fontSize = 12.sp)
                     }
                     Key3D("Open .json file", Modifier.fillMaxWidth(), faceHeight = 40.dp, fontSize = 13.sp) {
                         importError = null
@@ -215,7 +217,7 @@ fun IrReplicateDialog(
                         importError = err.message ?: "Invalid custom IR JSON."
                     }
                 }) {
-                    Text("Import", color = Accent, fontWeight = FontWeight.SemiBold)
+                    Text("Import", color = AccentText, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -234,7 +236,9 @@ fun IrReplicateDialog(
             if (vm.captureBusy) vm.cancelIrCapture()
             onDismiss()
         },
-        modifier = Modifier.graphicsLayer { rotationZ = if (rotate180) 180f else 0f },
+        modifier = Modifier
+            .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
+            .border(1.dp, GlassBorder, RoundedCornerShape(24.dp)),
         containerColor = PanelElevated,
         shape = RoundedCornerShape(24.dp),
         title = {
@@ -283,8 +287,8 @@ fun IrReplicateDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Panel, RoundedCornerShape(14.dp))
-                        .border(1.dp, RimHighlight, RoundedCornerShape(14.dp))
+                        .background(GlassSurface, RoundedCornerShape(14.dp))
+                        .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -498,8 +502,8 @@ fun IrReplicateDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Panel, RoundedCornerShape(12.dp))
-                                .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                                .background(GlassSurface, RoundedCornerShape(12.dp))
+                                .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -562,7 +566,7 @@ fun IrReplicateDialog(
                 vm.saveCustomIrRemote(buildWorkingRemote())
                 onDismiss()
             }) {
-                Text("Save remote", color = Accent, fontWeight = FontWeight.SemiBold)
+                Text("Save remote", color = AccentText, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {

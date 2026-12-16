@@ -92,70 +92,71 @@ private fun WidgetConfigureScreen(
     var selectedDeviceId by remember { mutableStateOf(initialDeviceId) }
     var selectedStyle by remember { mutableStateOf(initialStyle) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(BgTop, BgBottom)))
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text("Configure TV Remote widget", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    GlassScaffoldBackground {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text("Configure TV Remote widget", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
 
-        SectionCardPublic("Appearance") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WidgetStyle.values().forEach { style ->
-                    Key3D(
-                        label = style.label,
-                        modifier = Modifier.weight(1f),
-                        base = if (selectedStyle == style) Accent else KeyBase,
-                        faceHeight = 42.dp,
-                        fontSize = 12.sp
-                    ) { selectedStyle = style }
-                }
-            }
-        }
-
-        SectionCardPublic("Select saved device") {
-            if (devices.isEmpty()) {
-                Text(
-                    "No saved devices found yet. Open TV Remote, connect or build a device, and save it in the Devices tab first.",
-                    color = TextDim,
-                    fontSize = 13.sp
-                )
-                Key3D("Open TV Remote", Modifier.fillMaxWidth(), base = Accent) {
-                    onOpenApp()
-                }
-            } else {
-                devices.forEach { device ->
-                    val selected = device.id == selectedDeviceId
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(PanelElevated, RoundedCornerShape(14.dp))
-                            .border(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) Accent else BorderSubtle,
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(device.name, color = TextMain, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text(device.type.label, color = TextDim, fontSize = 12.sp)
+            SectionCardPublic("Appearance") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WidgetStyle.values().forEach { style ->
                         Key3D(
-                            label = if (selected) "Selected" else "Choose",
-                            modifier = Modifier.fillMaxWidth(),
-                            base = if (selected) Accent else KeyBase,
-                            faceHeight = 38.dp,
-                            fontSize = 13.sp
-                        ) { selectedDeviceId = device.id }
+                            label = style.label,
+                            modifier = Modifier.weight(1f),
+                            base = if (selectedStyle == style) Accent else KeyBase,
+                            faceHeight = 42.dp,
+                            fontSize = 12.sp
+                        ) { selectedStyle = style }
                     }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                val chosen = devices.firstOrNull { it.id == selectedDeviceId } ?: devices.first()
-                Key3D("Save widget", Modifier.fillMaxWidth(), base = Accent) {
-                    onSave(chosen, selectedStyle)
+            }
+
+            SectionCardPublic("Select saved device") {
+                if (devices.isEmpty()) {
+                    Text(
+                        "No saved devices found yet. Open TV Remote, connect or build a device, and save it in the Devices tab first.",
+                        color = TextDim,
+                        fontSize = 13.sp
+                    )
+                    Key3D("Open TV Remote", Modifier.fillMaxWidth(), base = Accent) {
+                        onOpenApp()
+                    }
+                } else {
+                    devices.forEach { device ->
+                        val selected = device.id == selectedDeviceId
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(GlassSurfaceElevated, RoundedCornerShape(16.dp))
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) DpadGlow else GlassBorder,
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(device.name, color = TextMain, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(device.type.label, color = TextDim, fontSize = 12.sp)
+                            Key3D(
+                                label = if (selected) "Selected" else "Choose",
+                                modifier = Modifier.fillMaxWidth(),
+                                base = if (selected) Accent else KeyBase,
+                                faceHeight = 38.dp,
+                                fontSize = 13.sp
+                            ) { selectedDeviceId = device.id }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val chosen = devices.firstOrNull { it.id == selectedDeviceId } ?: devices.first()
+                    Key3D("Save widget", Modifier.fillMaxWidth(), base = Accent) {
+                        onSave(chosen, selectedStyle)
+                    }
                 }
             }
         }

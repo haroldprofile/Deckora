@@ -1,23 +1,17 @@
 package com.harold.tvremote
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,11 +19,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Full-screen virtual keyboard for PC Remote (v1.7.0). */
+/** Full-screen virtual keyboard for PC & Wi-Fi Input Remote. */
 @Composable
 fun KeyboardTabFullScreen(vm: RemoteViewModel) {
-    val isBluetooth = vm.connectionMode == ConnectionMode.BLUETOOTH
-    val cardShape = RoundedCornerShape(20.dp)
+    val pcInput = vm.supportsPcInput
 
     val shiftOn = (vm.activeModifierBits and HidKeyMap.SHIFT) != 0
     val ctrlOn = (vm.activeModifierBits and HidKeyMap.CTRL) != 0
@@ -45,15 +38,8 @@ fun KeyboardTabFullScreen(vm: RemoteViewModel) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // ----- Modifier latches -----
-        if (isBluetooth) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Panel, cardShape)
-                    .border(1.dp, BorderSubtle, cardShape)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+        if (pcInput) {
+            Card3D(cornerRadius = 20.dp, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Modifier keys (tap to latch)", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     latchKey("Shift", shiftOn) { vm.toggleModifier(PcKey.SHIFT) }
@@ -62,34 +48,26 @@ fun KeyboardTabFullScreen(vm: RemoteViewModel) {
                     latchKey("Win", winOn) { vm.toggleModifier(PcKey.WIN) }
                     latchKey("Fn", fnOn) { vm.toggleFnLayer() }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Key3D("Release All", Modifier, base = Danger, faceHeight = 42.dp, fontSize = 13.sp) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Key3D("Release All", Modifier.weight(1f), base = Danger, faceHeight = 42.dp, fontSize = 13.sp) {
                         vm.releaseAllModifiers()
-                        vm.toggleFnLayer()
+                        if (vm.fnLayer) vm.toggleFnLayer()
                     }
                     Text(
                         "Latched modifiers stay held until toggled off. Fn switches to F-key layer.",
                         color = TextDim,
                         fontSize = 12.sp,
-                        modifier = Modifier.align(Alignment.CenterVertically)
+                        modifier = Modifier.weight(1.4f).align(Alignment.CenterVertically)
                     )
                 }
             }
         }
 
         // ----- QWERTY keyboard -----
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Panel, cardShape)
-                .border(1.dp, BorderSubtle, cardShape)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        Card3D(cornerRadius = 20.dp, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("QWERTY keyboard", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
 
             if (fnOn) {
-                // Fn layer: F-keys and media
                 fnKeyRow(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "⌫")) { key ->
                     when (key) {
                         "⌫" -> vm.sendPcKey(PcKey.BACKSPACE)
@@ -125,7 +103,6 @@ fun KeyboardTabFullScreen(vm: RemoteViewModel) {
                     }
                 }
             } else {
-                // Standard QWERTY layer
                 keyRow(listOf("`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "⌫")) { key ->
                     when (key) {
                         "⌫" -> vm.sendPcKey(PcKey.BACKSPACE)
@@ -162,14 +139,7 @@ fun KeyboardTabFullScreen(vm: RemoteViewModel) {
         }
 
         // ----- Navigation cluster -----
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Panel, cardShape)
-                .border(1.dp, BorderSubtle, cardShape)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        Card3D(cornerRadius = 20.dp, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Navigation", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 navKey("Esc") { vm.sendPcKey(PcKey.ESCAPE) }
@@ -177,32 +147,25 @@ fun KeyboardTabFullScreen(vm: RemoteViewModel) {
                 navKey("Del") { vm.sendPcKey(PcKey.DELETE) }
                 navKey("Enter", base = Accent) { vm.key(RemoteKey.ENTER) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Spacer(modifier = Modifier)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(modifier = Modifier.weight(1f))
                 navKey("↑") { vm.key(RemoteKey.UP) }
-                Spacer(modifier = Modifier)
+                Spacer(modifier = Modifier.weight(1f))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 navKey("←") { vm.key(RemoteKey.LEFT) }
                 navKey("↓") { vm.key(RemoteKey.DOWN) }
                 navKey("→") { vm.key(RemoteKey.RIGHT) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Spacer(modifier = Modifier)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(modifier = Modifier.weight(1f))
                 navKey("Space") { vm.sendChar(' ') }
-                Spacer(modifier = Modifier)
+                Spacer(modifier = Modifier.weight(1f))
             }
         }
 
         // ----- Productivity shortcuts -----
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Panel, cardShape)
-                .border(1.dp, BorderSubtle, cardShape)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        Card3D(cornerRadius = 20.dp, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Keyboard shortcuts", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             shortcutRow(vm, listOf(PcKey.CTRL_C, PcKey.CTRL_V, PcKey.CTRL_X, PcKey.CTRL_A))
             shortcutRow(vm, listOf(PcKey.CTRL_Z, PcKey.CTRL_S, PcKey.CTRL_P, PcKey.CTRL_F))
@@ -212,13 +175,12 @@ fun KeyboardTabFullScreen(vm: RemoteViewModel) {
     }
 }
 
-/** Latching modifier key: accented when active. */
 @Composable
-private fun latchKey(label: String, isOn: Boolean, onClick: () -> Unit) {
+private fun RowScope.latchKey(label: String, isOn: Boolean, onClick: () -> Unit) {
     val base = if (isOn) Accent else KeyBase
     Key3D(
-        label,
-        Modifier,
+        label = label,
+        modifier = Modifier.weight(1f),
         base = base,
         faceHeight = 44.dp,
         fontSize = 13.sp,
@@ -226,14 +188,13 @@ private fun latchKey(label: String, isOn: Boolean, onClick: () -> Unit) {
     )
 }
 
-/** Standard QWERTY row with keys sized to content. */
 @Composable
 private fun keyRow(keys: List<String>, onKey: (String) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         keys.forEach { key ->
             Key3D(
-                key,
-                Modifier,
+                label = key,
+                modifier = Modifier.weight(1f),
                 faceHeight = 46.dp,
                 fontSize = 14.sp,
                 onClick = { onKey(key) }
@@ -242,14 +203,13 @@ private fun keyRow(keys: List<String>, onKey: (String) -> Unit) {
     }
 }
 
-/** Fn-layer row (F-keys / media). */
 @Composable
 private fun fnKeyRow(keys: List<String>, onKey: (String) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         keys.forEach { key ->
             Key3D(
-                key,
-                Modifier,
+                label = key,
+                modifier = Modifier.weight(1f),
                 base = Accent,
                 faceHeight = 46.dp,
                 fontSize = 12.sp,
@@ -259,12 +219,11 @@ private fun fnKeyRow(keys: List<String>, onKey: (String) -> Unit) {
     }
 }
 
-/** Navigation cluster key. */
 @Composable
-private fun navKey(label: String, base: Color = KeyBase, onClick: () -> Unit) {
+private fun RowScope.navKey(label: String, base: Color = KeyBase, onClick: () -> Unit) {
     Key3D(
-        label,
-        Modifier,
+        label = label,
+        modifier = Modifier.weight(1f),
         base = base,
         faceHeight = 44.dp,
         fontSize = 14.sp,
@@ -272,14 +231,13 @@ private fun navKey(label: String, base: Color = KeyBase, onClick: () -> Unit) {
     )
 }
 
-/** Shortcut row (accent-styled). */
 @Composable
 private fun shortcutRow(vm: RemoteViewModel, keys: List<PcKey>) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         keys.forEach { k ->
             Key3D(
-                k.label,
-                Modifier,
+                label = k.label,
+                modifier = Modifier.weight(1f),
                 base = Accent,
                 faceHeight = 40.dp,
                 fontSize = 12.sp,

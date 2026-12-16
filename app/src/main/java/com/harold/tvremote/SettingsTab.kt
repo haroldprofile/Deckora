@@ -4,9 +4,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -17,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,27 +39,28 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -65,38 +68,57 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun SettingsTab(vm: RemoteViewModel) {
+    val context = LocalContext.current
+    var showRotationAppsExpanded by rememberSaveable { mutableStateOf(false) }
+    var showWifiInputExpanded by rememberSaveable { mutableStateOf(false) }
+    var showPicker by remember { mutableStateOf(false) }
+    var canWrite by remember { mutableStateOf(ForceRotateAccessibilityService.canWriteSettings(context)) }
+    var serviceOn by remember { mutableStateOf(ForceRotateAccessibilityService.isEnabled(context)) }
+
+    if (showPicker) {
+        ForceRotateAppPickerDialog(
+            vm = vm,
+            onDismiss = { showPicker = false }
+        )
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        SectionCard("Connection mode") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ConnectionMode.values().forEach { mode ->
-                    Key3D(
-                        label = mode.label,
-                        modifier = Modifier.weight(1f),
-                        base = if (vm.connectionMode == mode) Accent else KeyBase,
-                        faceHeight = 46.dp,
-                        fontSize = 13.sp
-                    ) {
-                        vm.selectMode(mode)
+        // ----- CONNECTION (Reference Image 2 grouped settings) -----
+        GlassSettingsGroup("CONNECTION") {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ConnectionMode.values().forEach { mode ->
+                        Key3D(
+                            label = mode.label,
+                            modifier = Modifier.weight(1f),
+                            base = if (vm.connectionMode == mode) Accent else KeyBase,
+                            faceHeight = 44.dp,
+                            fontSize = 11.sp
+                        ) {
+                            vm.selectMode(mode)
+                        }
                     }
                 }
+                Text(
+                    when (vm.connectionMode) {
+                        ConnectionMode.WIFI -> "Wi-Fi TV control for Samsung Tizen and Android / Google TV."
+                        ConnectionMode.WIFI_INPUT -> "Wi-Fi & Wi-Fi Direct keyboard/mouse control for PCs and Android devices."
+                        ConnectionMode.BLUETOOTH -> "Backup HID keyboard & mouse mode when Wi-Fi is unavailable."
+                        ConnectionMode.IR -> "Built-in or USB OTG IR emitter for TVs and household appliances."
+                    },
+                    color = TextDim,
+                    fontSize = 12.sp
+                )
             }
-            Text(
-                when (vm.connectionMode) {
-                    ConnectionMode.WIFI -> "Wi-Fi is the main mode and supports every feature."
-                    ConnectionMode.WIFI_INPUT -> "Wi-Fi & Wi-Fi Direct keyboard/mouse control for PCs and Android devices."
-                    ConnectionMode.BLUETOOTH -> "Backup mode for when the phone and TV share no Wi-Fi."
-                    ConnectionMode.IR -> "Uses the phone's built-in IR emitter for TVs and household appliances."
-                },
-                color = TextDim,
-                fontSize = 13.sp
-            )
         }
 
         when (vm.connectionMode) {
@@ -106,120 +128,222 @@ fun SettingsTab(vm: RemoteViewModel) {
             ConnectionMode.IR -> IrSections(vm)
         }
 
-        SectionCard("Appearance") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ThemeMode.values().forEach { mode ->
-                    Key3D(
-                        label = mode.label,
-                        modifier = Modifier.weight(1f),
-                        base = if (vm.themeMode == mode) Accent else KeyBase,
-                        faceHeight = 46.dp,
-                        fontSize = 14.sp
-                    ) {
-                        vm.selectThemeMode(mode)
+        // ----- WI-FI INPUT & P2P quick access when viewing other modes -----
+        if (vm.connectionMode != ConnectionMode.WIFI_INPUT) {
+            GlassSettingsGroup("WI-FI INPUT & P2P") {
+                GlassSettingsRow(
+                    title = "Wi-Fi & Wi-Fi Direct Input",
+                    subtitle = if (vm.wifiInputHost.isNotBlank()) {
+                        "${vm.wifiInputTransport.label} · ${vm.wifiInputHost}"
+                    } else {
+                        "Control PCs (Windows/macOS/Linux) or another phone"
+                    },
+                    value = vm.wifiInputTarget.label,
+                    icon = { tint -> GlassIconWifi(tint) },
+                    onClick = { showWifiInputExpanded = !showWifiInputExpanded }
+                )
+                AnimatedVisibility(visible = showWifiInputExpanded) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        WifiInputEditorContent(vm)
                     }
                 }
             }
-            Text(
-                "System follows your device dark or light theme automatically.",
-                color = TextDim,
-                fontSize = 13.sp
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+        }
+
+        // ----- APPEARANCE & ROTATION -----
+        GlassSettingsGroup("APPEARANCE & ROTATION") {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        "Force rotate app 180°",
-                        color = TextMain,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "Tap to flip TV Remote upside down right now. Tap again to return to normal. Same as the home-screen widget." +
-                            if (vm.forceRotate180) " Currently ON." else " Currently OFF.",
-                        color = TextDim,
-                        fontSize = 12.sp
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassIconPalette(tint = if (LocalTvPalette.current.isDark) DpadGlow else Accent)
+                    Text("Theme", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Switch(
-                    checked = vm.forceRotate180,
-                    onCheckedChange = { vm.toggleForceRotate180() }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeMode.values().forEach { mode ->
+                        Key3D(
+                            label = mode.label,
+                            modifier = Modifier.weight(1f),
+                            base = if (vm.themeMode == mode) Accent else KeyBase,
+                            faceHeight = 42.dp,
+                            fontSize = 13.sp
+                        ) { vm.selectThemeMode(mode) }
+                    }
+                }
+                Text(
+                    "System follows your device dark or light theme automatically.",
+                    color = TextDim,
+                    fontSize = 12.sp
                 )
             }
-            Key3D(
-                if (vm.forceRotate180) "ROTATE BACK TO NORMAL" else "FORCE ROTATE 180°",
-                Modifier.fillMaxWidth(),
-                base = if (vm.forceRotate180) Accent else KeyBase
-            ) {
-                vm.toggleForceRotate180()
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        "Auto-rotate 180° for IR dongle",
-                        color = TextMain,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
+
+            GlassSettingsDivider()
+
+            GlassSettingsRow(
+                title = "Force rotate app 180°",
+                subtitle = "Flip TV Remote upside down immediately" + if (vm.forceRotate180) " (ON)" else " (OFF)",
+                icon = { tint -> GlassIconRotate(tint) },
+                trailing = {
+                    Switch(
+                        checked = vm.forceRotate180,
+                        onCheckedChange = { vm.toggleForceRotate180() }
                     )
+                },
+                onClick = { vm.toggleForceRotate180() }
+            )
+
+            Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                Key3D(
+                    if (vm.forceRotate180) "ROTATE BACK TO NORMAL" else "FORCE ROTATE 180°",
+                    Modifier.fillMaxWidth(),
+                    base = if (vm.forceRotate180) Accent else KeyBase,
+                    faceHeight = 44.dp,
+                    fontSize = 13.sp
+                ) { vm.toggleForceRotate180() }
+            }
+
+            GlassSettingsDivider()
+
+            GlassSettingsRow(
+                title = "Auto-rotate 180° for IR dongle",
+                subtitle = "Flip automatically when USB OTG or audio-jack IR dongle is plugged in",
+                icon = { tint -> GlassIconRotate(tint) },
+                trailing = {
+                    Switch(
+                        checked = vm.autoRotateOnIrDongle,
+                        onCheckedChange = { vm.setAutoRotateOnIrDongle(it) }
+                    )
+                },
+                onClick = { vm.setAutoRotateOnIrDongle(!vm.autoRotateOnIrDongle) }
+            )
+
+            GlassSettingsDivider()
+
+            GlassSettingsRow(
+                title = "Force-rotate apps 180°",
+                subtitle = "Per-app upside-down launcher & accessibility watcher",
+                value = "${vm.forceRotatePackages.size} selected",
+                icon = { tint -> GlassIconRotate(tint) },
+                onClick = {
+                    canWrite = ForceRotateAccessibilityService.canWriteSettings(context)
+                    serviceOn = ForceRotateAccessibilityService.isEnabled(context)
+                    showRotationAppsExpanded = !showRotationAppsExpanded
+                }
+            )
+
+            AnimatedVisibility(visible = showRotationAppsExpanded) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        "Flips the app upside down when a USB OTG or audio-jack IR blaster is plugged in.",
+                        "Chosen apps open upside down automatically. Normal rotation is restored when you leave them.",
                         color = TextDim,
                         fontSize = 12.sp
                     )
+                    Text(
+                        "Modify system settings: " + if (canWrite) "Granted" else "Not granted",
+                        color = if (canWrite) Good else Warn,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (!canWrite) {
+                        Key3D("Allow modifying system settings", Modifier.fillMaxWidth(), faceHeight = 42.dp, fontSize = 13.sp) {
+                            context.startActivity(
+                                Intent(AndroidSettings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                    Text(
+                        "Watcher service (Accessibility): " + if (serviceOn) "On" else "Off",
+                        color = if (serviceOn) Good else Warn,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (!serviceOn) {
+                        Key3D("Open Accessibility settings", Modifier.fillMaxWidth(), faceHeight = 42.dp, fontSize = 13.sp) {
+                            context.startActivity(
+                                Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                        Text("Then turn on “TV Remote force-rotate”.", color = TextDim, fontSize = 12.sp)
+                    }
+                    Key3D("Choose apps to force-rotate", Modifier.fillMaxWidth(), base = Accent, faceHeight = 44.dp, fontSize = 13.sp) {
+                        canWrite = ForceRotateAccessibilityService.canWriteSettings(context)
+                        serviceOn = ForceRotateAccessibilityService.isEnabled(context)
+                        showPicker = true
+                    }
                 }
-                Switch(
-                    checked = vm.autoRotateOnIrDongle,
-                    onCheckedChange = { vm.setAutoRotateOnIrDongle(it) }
+            }
+        }
+
+        // ----- IR BLASTER quick summary when not in IR mode -----
+        if (vm.connectionMode != ConnectionMode.IR) {
+            GlassSettingsGroup("IR BLASTER") {
+                GlassSettingsRow(
+                    title = "IR Blaster & Custom Remotes",
+                    subtitle = if (vm.hasIrHardware) {
+                        "${vm.irCategory.label} · ${vm.irProfile.brand}"
+                    } else {
+                        "No built-in or USB IR emitter detected"
+                    },
+                    value = if (vm.hasIrHardware) "Ready" else "Setup",
+                    onClick = { vm.openIrSetup() }
                 )
             }
         }
 
-        ForceRotateAppsSection(vm)
-
-        SectionCard("Updates") {
-            Text("Installed version: ${vm.currentVersion()}", color = TextMain)
-            Text(
-                vm.updateText.ifEmpty { "Tap the button to look for a new release." },
-                color = TextDim,
-                fontSize = 13.sp
+        // ----- UPDATES -----
+        GlassSettingsGroup("UPDATES") {
+            GlassSettingsRow(
+                title = "Installed version",
+                subtitle = vm.updateText.ifEmpty { "Check GitHub releases for a newer APK" },
+                value = "v${vm.currentVersion()}"
             )
-            AnimatedVisibility(visible = vm.busy) {
-                UpdateProgressIndicator(vm.updateText)
-            }
-            Key3D(
-                if (vm.busy) "Please wait..." else "Check for updates",
-                Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (!vm.busy) vm.checkUpdate()
-            }
-            vm.updateInfo?.let { info ->
-                Key3D("Install version ${info.version}", Modifier.fillMaxWidth(), base = Accent) {
-                    if (!vm.busy) vm.installUpdate()
+                AnimatedVisibility(visible = vm.busy) {
+                    UpdateProgressIndicator(vm.updateText)
                 }
-                if (info.notes.isNotBlank()) {
-                    Text(info.notes.take(400), color = TextDim, fontSize = 12.sp)
+                Key3D(
+                    if (vm.busy) "Please wait..." else "Check for updates",
+                    Modifier.fillMaxWidth(),
+                    faceHeight = 44.dp,
+                    fontSize = 13.sp
+                ) {
+                    if (!vm.busy) vm.checkUpdate()
+                }
+                vm.updateInfo?.let { info ->
+                    Key3D("Install version ${info.version}", Modifier.fillMaxWidth(), base = Accent, faceHeight = 44.dp, fontSize = 13.sp) {
+                        if (!vm.busy) vm.installUpdate()
+                    }
+                    if (info.notes.isNotBlank()) {
+                        Text(info.notes.take(400), color = TextDim, fontSize = 12.sp)
+                    }
                 }
             }
         }
 
-        SectionCard("About") {
-            Text("TV Remote", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text("Version ${vm.currentVersion()}", color = TextDim, fontSize = 13.sp)
-            Text(
-                "Developer: Harold Trinidad",
-                color = Accent,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
+        // ----- ABOUT -----
+        GlassSettingsGroup("ABOUT") {
+            GlassSettingsRow(
+                title = "TV Remote",
+                subtitle = "Control Samsung Tizen & Android/Google TVs, PCs/Phones over Wi-Fi & Wi-Fi Direct, Bluetooth HID, Phone Audio Bridge & IR Blaster.",
+                value = "v${vm.currentVersion()}",
+                icon = { tint -> GlassIconInfo(tint) }
             )
-            Text(
-                "Control Samsung Tizen and Android / Google TVs over Wi-Fi, pair as a Bluetooth HID remote, and operate TVs and home appliances via IR blaster.",
-                color = TextDim,
-                fontSize = 13.sp
+            GlassSettingsDivider()
+            GlassSettingsRow(
+                title = "Developer",
+                value = "Harold Trinidad"
             )
         }
 
@@ -267,7 +391,7 @@ fun UpdateProgressIndicator(updateText: String) {
         label = "updateBounce"
     )
     val trackColor = KeyBase
-    val fillColor = Accent.copy(alpha = pulse)
+    val fillColor = DpadGlow.copy(alpha = pulse)
     val dimColor = TextDim
     val activeStep = when {
         updateText.contains("installer", ignoreCase = true) ||
@@ -284,8 +408,8 @@ fun UpdateProgressIndicator(updateText: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(PanelElevated, RoundedCornerShape(14.dp))
-            .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
+            .background(GlassSurfaceElevated, RoundedCornerShape(14.dp))
+            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -296,10 +420,7 @@ fun UpdateProgressIndicator(updateText: String) {
         ) {
             Canvas(modifier = Modifier.size(30.dp)) {
                 val strokeWidth = 3.dp.toPx()
-                drawCircle(
-                    color = trackColor,
-                    style = Stroke(width = strokeWidth)
-                )
+                drawCircle(color = trackColor, style = Stroke(width = strokeWidth))
                 drawArc(
                     color = fillColor,
                     startAngle = ringAngle - 90f,
@@ -307,7 +428,6 @@ fun UpdateProgressIndicator(updateText: String) {
                     useCenter = false,
                     style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                 )
-                // Gently bouncing download arrow inside the spinning ring.
                 val cx = size.width / 2f
                 val cy = size.height / 2f + bounce * 1.5f
                 val shaftTop = cy - size.height * 0.16f
@@ -359,7 +479,7 @@ fun UpdateProgressIndicator(updateText: String) {
                         .border(
                             1.dp,
                             when {
-                                active -> Accent
+                                active -> DpadGlow
                                 done -> Good
                                 else -> BorderSubtle
                             },
@@ -402,88 +522,15 @@ fun UpdateProgressIndicator(updateText: String) {
     }
 }
 
-/** One launchable app shown in the force-rotate picker. */
 private data class PickableApp(val label: String, val pkg: String)
-
-@Composable
-private fun ForceRotateAppsSection(vm: RemoteViewModel) {
-    val context = LocalContext.current
-    var showPicker by remember { mutableStateOf(false) }
-    var canWrite by remember { mutableStateOf(ForceRotateAccessibilityService.canWriteSettings(context)) }
-    var serviceOn by remember { mutableStateOf(ForceRotateAccessibilityService.isEnabled(context)) }
-
-    SectionCard("Force-rotate apps 180°") {
-        Text(
-            "Chosen apps open upside down automatically. Normal rotation is restored when you leave them. " +
-                "Needs both permissions below.",
-            color = TextDim,
-            fontSize = 13.sp
-        )
-        Text(
-            "Modify system settings: " + if (canWrite) "Granted" else "Not granted",
-            color = if (canWrite) Accent else TextMain,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        if (!canWrite) {
-            Key3D("Allow modifying system settings", Modifier.fillMaxWidth()) {
-                context.startActivity(
-                    Intent(AndroidSettings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }
-        }
-        Text(
-            "Watcher service (Accessibility): " + if (serviceOn) "On" else "Off",
-            color = if (serviceOn) Accent else TextMain,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        if (!serviceOn) {
-            Key3D("Open Accessibility settings", Modifier.fillMaxWidth()) {
-                context.startActivity(
-                    Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }
-            Text(
-                "Then turn on “TV Remote force-rotate”.",
-                color = TextDim,
-                fontSize = 12.sp
-            )
-        }
-        Text(
-            "Selected: ${vm.forceRotatePackages.size} app(s)",
-            color = TextMain,
-            fontSize = 13.sp
-        )
-        Key3D("Choose apps to force-rotate", Modifier.fillMaxWidth(), base = Accent) {
-            canWrite = ForceRotateAccessibilityService.canWriteSettings(context)
-            serviceOn = ForceRotateAccessibilityService.isEnabled(context)
-            showPicker = true
-        }
-        Text(
-            "Tip: statuses refresh when you tap “Choose apps”. After granting a permission, return here and tap it again.",
-            color = TextDim,
-            fontSize = 12.sp
-        )
-    }
-
-    if (showPicker) {
-        ForceRotateAppPickerDialog(
-            vm = vm,
-            onDismiss = { showPicker = false }
-        )
-    }
-}
 
 @Composable
 private fun ForceRotateAppPickerDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val rotate180 = LocalRotateUi180.current
     var search by remember { mutableStateOf("") }
     val apps = remember {
         val pm = context.packageManager
-        // 1) Launchable apps via MAIN/LAUNCHER (declared in <queries> so they are visible on Android 11+).
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val launcherApps = pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
             .map { info ->
@@ -492,8 +539,6 @@ private fun ForceRotateAppPickerDialog(vm: RemoteViewModel, onDismiss: () -> Uni
                     pkg = info.activityInfo.packageName
                 )
             }
-        // 2) Everything else installed (requires QUERY_ALL_PACKAGES) — catches apps without
-        //    a launcher activity, disabled/hidden icons, clones, etc.
         val allApps = pm.getInstalledApplications(PackageManager.MATCH_ALL)
             .map { appInfo ->
                 PickableApp(
@@ -512,7 +557,7 @@ private fun ForceRotateAppPickerDialog(vm: RemoteViewModel, onDismiss: () -> Uni
     val selected = vm.forceRotatePackages
     val appliedApps = filtered.filter { it.pkg in selected }
     val notAppliedApps = filtered.filter { it.pkg !in selected }
-    var tab by remember { mutableStateOf(0) } // 0=All, 1=Applied, 2=Not applied
+    var tab by remember { mutableStateOf(0) }
 
     @Composable
     fun appRow(app: PickableApp) {
@@ -534,7 +579,7 @@ private fun ForceRotateAppPickerDialog(vm: RemoteViewModel, onDismiss: () -> Uni
             }
             Text(
                 if (isOn) "APPLIED" else "—",
-                color = if (isOn) Accent else TextDim,
+                color = if (isOn) AccentText else TextDim,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -543,7 +588,12 @@ private fun ForceRotateAppPickerDialog(vm: RemoteViewModel, onDismiss: () -> Uni
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Force-rotate 180°") },
+        modifier = Modifier
+            .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
+            .border(1.dp, GlassBorder, RoundedCornerShape(24.dp)),
+        containerColor = PanelElevated,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Force-rotate 180°", color = TextMain, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -556,23 +606,23 @@ private fun ForceRotateAppPickerDialog(vm: RemoteViewModel, onDismiss: () -> Uni
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Key3D("All (${filtered.size})", Modifier.weight(1f),
-                        base = if (tab == 0) Accent else KeyBase, fontSize = 12.sp) { tab = 0 }
+                        base = if (tab == 0) Accent else KeyBase, faceHeight = 38.dp, fontSize = 11.sp) { tab = 0 }
                     Key3D("Applied (${appliedApps.size})", Modifier.weight(1f),
-                        base = if (tab == 1) Accent else KeyBase, fontSize = 12.sp) { tab = 1 }
-                    Key3D("Not applied (${notAppliedApps.size})", Modifier.weight(1f),
-                        base = if (tab == 2) Accent else KeyBase, fontSize = 12.sp) { tab = 2 }
+                        base = if (tab == 1) Accent else KeyBase, faceHeight = 38.dp, fontSize = 11.sp) { tab = 1 }
+                    Key3D("Other (${notAppliedApps.size})", Modifier.weight(1f),
+                        base = if (tab == 2) Accent else KeyBase, faceHeight = 38.dp, fontSize = 11.sp) { tab = 2 }
                 }
                 Text(
                     "${selected.size} selected for force-rotate",
                     color = TextDim,
                     fontSize = 12.sp
                 )
-                LazyColumn(modifier = Modifier.height(380.dp)) {
+                LazyColumn(modifier = Modifier.height(360.dp)) {
                     when (tab) {
                         1 -> {
                             item(key = "__applied_header") {
                                 Text("APPLIED — these open upside down",
-                                    color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    color = AccentText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                             if (appliedApps.isEmpty()) {
                                 item(key = "__applied_empty") {
@@ -599,7 +649,7 @@ private fun ForceRotateAppPickerDialog(vm: RemoteViewModel, onDismiss: () -> Uni
                             if (appliedApps.isNotEmpty()) {
                                 item(key = "__all_applied_header") {
                                     Text("APPLIED (${appliedApps.size})",
-                                        color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        color = AccentText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                                 items(appliedApps, key = { it.pkg }) { app -> appRow(app) }
                             }
@@ -622,11 +672,10 @@ private fun ForceRotateAppPickerDialog(vm: RemoteViewModel, onDismiss: () -> Uni
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
+            TextButton(onClick = onDismiss) { Text("Done", color = AccentText, fontWeight = FontWeight.SemiBold) }
         }
     )
 }
-
 
 @Composable
 private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
@@ -661,8 +710,8 @@ private fun IrSections(vm: RemoteViewModel) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(PanelElevated, bannerShape)
-                .border(1.dp, RimHighlight, bannerShape)
+                .background(GlassSurface, bannerShape)
+                .border(1.dp, GlassBorder, bannerShape)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -682,7 +731,7 @@ private fun IrSections(vm: RemoteViewModel) {
                 color = when {
                     vm.hasBuiltInIr || (vm.usbIrDiagnostics.attached && vm.usbIrDiagnostics.hasPermission) -> Good
                     vm.usbIrDiagnostics.attached -> Warn
-                    else -> Danger
+                    else -> DangerText
                 },
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
@@ -699,8 +748,8 @@ private fun IrSections(vm: RemoteViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(PanelElevated, bannerShape)
-                .border(1.dp, RimHighlight, bannerShape)
+                .background(GlassSurface, bannerShape)
+                .border(1.dp, GlassBorder, bannerShape)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -830,8 +879,8 @@ private fun IrSections(vm: RemoteViewModel) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(PanelElevated, RoundedCornerShape(14.dp))
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
+                        .background(GlassSurface, RoundedCornerShape(14.dp))
+                        .border(1.dp, if (selected) DpadGlow else BorderSubtle, RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1018,10 +1067,23 @@ private fun WifiSections(vm: RemoteViewModel) {
 @Composable
 private fun WifiInputSection(vm: RemoteViewModel) {
     SectionCard("Wi-Fi & Wi-Fi Direct Input") {
+        WifiInputEditorContent(vm)
+    }
+}
+
+@Composable
+private fun WifiInputEditorContent(vm: RemoteViewModel) {
+    val p2pPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        vm.startWifiDirectDiscovery()
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            "Control a Windows/macOS/Linux PC (with tools/pc_input_receiver.py) or another Android phone running TvRemote over Wi-Fi or Wi-Fi Direct.",
+            "Control a Windows/macOS/Linux PC (run tools/pc_input_receiver.py) or another Android phone running TvRemote over Wi-Fi or Wi-Fi Direct.",
             color = TextDim,
-            fontSize = 13.sp
+            fontSize = 12.sp
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             WifiInputTransport.values().forEach { t ->
@@ -1029,7 +1091,7 @@ private fun WifiInputSection(vm: RemoteViewModel) {
                     label = t.label,
                     modifier = Modifier.weight(1f),
                     base = if (vm.wifiInputTransport == t) Accent else KeyBase,
-                    faceHeight = 42.dp,
+                    faceHeight = 40.dp,
                     fontSize = 12.sp
                 ) { vm.selectWifiInputTransport(t) }
             }
@@ -1040,7 +1102,7 @@ private fun WifiInputSection(vm: RemoteViewModel) {
                     label = tgt.label,
                     modifier = Modifier.weight(1f),
                     base = if (vm.wifiInputTarget == tgt) Accent else KeyBase,
-                    faceHeight = 42.dp,
+                    faceHeight = 40.dp,
                     fontSize = 12.sp
                 ) { vm.selectWifiInputTarget(tgt) }
             }
@@ -1061,10 +1123,67 @@ private fun WifiInputSection(vm: RemoteViewModel) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth()
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Key3D(
+                label = if (vm.scanningWifiInputPeers) "Scanning..." else "Scan Wi-Fi Input",
+                modifier = Modifier.weight(1f),
+                faceHeight = 40.dp,
+                fontSize = 12.sp
+            ) { vm.scanWifiInputPeers() }
+            Key3D(
+                label = "Scan Wi-Fi Direct",
+                modifier = Modifier.weight(1f),
+                faceHeight = 40.dp,
+                fontSize = 12.sp
+            ) {
+                val missing = vm.wifiDirectMissingPermissions()
+                if (missing.isNotEmpty()) {
+                    p2pPermLauncher.launch(missing.toTypedArray())
+                } else {
+                    vm.startWifiDirectDiscovery()
+                }
+            }
+        }
+        if (vm.wifiDirectState.statusText.isNotBlank() && vm.wifiDirectState.phase != WifiDirectPhase.IDLE) {
+            Text(
+                text = "Wi-Fi Direct: ${vm.wifiDirectState.statusText}",
+                color = if (vm.wifiDirectState.phase == WifiDirectPhase.CONNECTED) Good else TextDim,
+                fontSize = 12.sp
+            )
+        }
+        vm.wifiInputDiscoveredPeers.forEach { peer ->
+            Key3D(
+                label = "${peer.name} (${peer.ip})",
+                modifier = Modifier.fillMaxWidth(),
+                faceHeight = 38.dp,
+                fontSize = 12.sp
+            ) {
+                vm.updateWifiInputHost(peer.ip)
+                vm.updateWifiInputPort(peer.inputPort)
+                vm.selectWifiInputTarget(if (peer.role.equals("pc", ignoreCase = true)) WifiInputTarget.PC else WifiInputTarget.ANDROID)
+                vm.selectMode(ConnectionMode.WIFI_INPUT)
+                vm.connect()
+            }
+        }
+        vm.wifiDirectState.peers.forEach { p2p ->
+            Key3D(
+                label = "P2P: ${p2p.deviceName}",
+                modifier = Modifier.fillMaxWidth(),
+                faceHeight = 38.dp,
+                fontSize = 12.sp
+            ) {
+                vm.selectMode(ConnectionMode.WIFI_INPUT)
+                vm.selectWifiInputTransport(WifiInputTransport.WIFI_DIRECT)
+                vm.connectWifiDirectPeer(p2p, isReceiverRole = false)
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Key3D("Connect", Modifier.weight(1f), base = Accent) { vm.connect() }
+            Key3D("Connect", Modifier.weight(1f), base = Accent) {
+                vm.selectMode(ConnectionMode.WIFI_INPUT)
+                vm.connect()
+            }
             Key3D("Disconnect", Modifier.weight(1f)) { vm.disconnect() }
         }
-        Text(vm.status, color = TextDim, fontSize = 13.sp)
+        Text(vm.status, color = TextDim, fontSize = 12.sp)
     }
 }

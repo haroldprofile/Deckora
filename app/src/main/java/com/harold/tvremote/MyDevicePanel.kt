@@ -46,7 +46,10 @@ fun MyDevicePanel(vm: RemoteViewModel) {
             .padding(horizontal = 18.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Quick-control card
+        // Animated Radar Device Scanner (Wi-Fi TVs, Wi-Fi/P2P Input PCs & Phones, Bluetooth)
+        RadarScannerView(vm = vm)
+
+        // Quick-control widget preview card (LIGHT / DARK / GLASSMORPHISM + Pin Widget)
         QuickControlCard(vm)
 
         SectionCardPublic("Save current device") {
@@ -59,7 +62,7 @@ fun MyDevicePanel(vm: RemoteViewModel) {
                 ConnectionMode.WIFI_INPUT -> if (vm.wifiInputHost.isNotBlank()) {
                     "Current: ${vm.wifiInputTransport.label} · ${vm.wifiInputHost.trim()}"
                 } else {
-                    "Configure a Wi-Fi Input target IP in Settings to save it."
+                    "Configure a Wi-Fi Input target IP in Settings or scan above to save it."
                 }
                 ConnectionMode.BLUETOOTH -> if (vm.btAddress.isNotBlank()) {
                     "Current: Bluetooth HID · ${vm.btAddress}"
@@ -110,7 +113,7 @@ fun MyDevicePanel(vm: RemoteViewModel) {
         SectionCardPublic("My devices") {
             if (vm.savedDevices.isEmpty()) {
                 Text(
-                    "No saved devices yet. Pair a Wi-Fi TV, select a Bluetooth device, or save a custom IR remote above.",
+                    "No saved devices yet. Pair a Wi-Fi TV, Wi-Fi Input target, Bluetooth device, or save a custom IR remote above.",
                     color = TextDim,
                     fontSize = 13.sp
                 )
@@ -136,9 +139,9 @@ fun MyDevicePanel(vm: RemoteViewModel) {
                         }
                     }
                     Card3D(
-                        cornerRadius = 16.dp,
+                        cornerRadius = 18.dp,
                         elevated = true,
-                        accentBorder = if (isActive) Accent else null,
+                        accentBorder = if (isActive) DpadGlow else null,
                         contentPadding = PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -187,36 +190,45 @@ private fun QuickControlCard(vm: RemoteViewModel) {
 
     val cardShape = RoundedCornerShape(24.dp)
     val cardTitleColor = when (style) {
-        WidgetStyle.LIGHT -> Color(0xFF172033)
-        WidgetStyle.DARK -> Color(0xFFF1F3F8)
+        WidgetStyle.LIGHT -> Color(0xFF141C2E)
+        WidgetStyle.DARK -> Color(0xFFF5F7FA)
         WidgetStyle.GLASSMORPHISM -> Color.White
     }
     val cardSubColor = when (style) {
-        WidgetStyle.LIGHT -> Color(0xFF56627C)
-        WidgetStyle.DARK -> Color(0xFFA6AEC6)
-        WidgetStyle.GLASSMORPHISM -> Color.White.copy(alpha = 0.80f)
+        WidgetStyle.LIGHT -> Color(0xFF535E76)
+        WidgetStyle.DARK -> Color(0xFF9AA3B5)
+        WidgetStyle.GLASSMORPHISM -> Color.White.copy(alpha = 0.85f)
     }
     val cardKeyBase = when (style) {
-        WidgetStyle.LIGHT -> Color(0xFFD2DBE9)
-        WidgetStyle.DARK -> Color(0xFF414D6E)
-        WidgetStyle.GLASSMORPHISM -> Color(0xFF4B5B7B).copy(alpha = 0.80f)
+        WidgetStyle.LIGHT -> Color(0xE6EEF2F8)
+        WidgetStyle.DARK -> Color(0xE6282C38)
+        WidgetStyle.GLASSMORPHISM -> Color(0xFF2B3448)
     }
     val cardModifier = when (style) {
         WidgetStyle.LIGHT -> Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE9EFF8))), cardShape)
-            .border(1.dp, Color(0x14172033), cardShape)
+            .background(Brush.verticalGradient(listOf(Color(0xF5FFFFFF), Color(0xFFE7ECF5))), cardShape)
+            .border(1.dp, Color(0xF2FFFFFF), cardShape)
         WidgetStyle.DARK -> Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color(0xFF2E3650), Color(0xFF36405E))), cardShape)
-            .border(1.dp, Color.White.copy(alpha = 0.14f), cardShape)
+            .background(Brush.verticalGradient(listOf(Color(0xFF1E222B), Color(0xFF141720))), cardShape)
+            .border(1.dp, Color.White.copy(alpha = 0.16f), cardShape)
         WidgetStyle.GLASSMORPHISM -> Modifier
             .fillMaxWidth()
             .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xEB181B24),
+                        Color(0xEB222634)
+                    )
+                ),
+                cardShape
+            )
+            .background(
                 Brush.linearGradient(
                     listOf(
-                        Color(0xFF22A99A).copy(alpha = 0.24f),
-                        Color(0xFF262D40).copy(alpha = 0.72f)
+                        Color(0xFFC93B10).copy(alpha = 0.24f),
+                        Color.Transparent
                     )
                 ),
                 cardShape
@@ -224,8 +236,8 @@ private fun QuickControlCard(vm: RemoteViewModel) {
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.20f),
-                        Color.White.copy(alpha = 0.08f)
+                        Color.White.copy(alpha = 0.14f),
+                        Color.White.copy(alpha = 0.03f)
                     )
                 ),
                 cardShape
