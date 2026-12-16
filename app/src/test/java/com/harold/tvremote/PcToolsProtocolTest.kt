@@ -260,4 +260,48 @@ class PcToolsProtocolTest {
         val stream = BufferedInputStream(ByteArrayInputStream(raw.toByteArray(Charsets.US_ASCII)))
         assertEquals(4321, readNextPartContentLength(stream))
     }
+
+    @Test
+    fun selectBestLanIpv4PrefersWifiOverCellularAndVpn() {
+        val mixed = listOf(
+            "rmnet_data0" to "10.132.144.160",
+            "tun0" to "10.8.0.2",
+            "wlan0" to "192.168.1.42"
+        )
+        assertEquals("192.168.1.42", PcToolsState.selectBestLanIpv4(mixed))
+
+        val p2pOnly = listOf(
+            "ccmni0" to "10.99.0.5",
+            "p2p-wlan0-0" to "192.168.49.1"
+        )
+        assertEquals("192.168.49.1", PcToolsState.selectBestLanIpv4(p2pOnly))
+
+        val hotspot = listOf(
+            "rmnet_data1" to "10.132.144.160",
+            "swlan0" to "192.168.43.1"
+        )
+        assertEquals("192.168.43.1", PcToolsState.selectBestLanIpv4(hotspot))
+    }
+
+    @Test
+    fun mjpegServerServesDownloadableOneClickWebcamBat() {
+        val freePort = ServerSocket(0).use { it.localPort }
+        val server = MjpegHttpServer(port = freePort)
+        assertTrue(server.start())
+        try {
+            val conn = URL("http://127.0.0.1:$freePort/download/webcam.bat").openConnection() as HttpURLConnection
+            conn.connectTimeout = 3000
+            conn.readTimeout = 3000
+            assertEquals(200, conn.responseCode)
+            val disp = conn.getHeaderField("Content-Disposition") ?: ""
+            assertTrue(disp.contains("TvRemote-Webcam.bat"))
+            val body = conn.inputStream.bufferedReader().readText()
+            assertTrue(body.contains("@echo off"))
+            assertTrue(body.contains("TVREMOTE_DISCOVER"))
+            assertTrue(body.contains("pyvirtualcam"))
+            conn.disconnect()
+        } finally {
+            server.stop()
+        }
+    }
 }

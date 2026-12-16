@@ -74,9 +74,10 @@ button.on{background:#134e4a;border-color:#22a99a;color:#ccfbf1}
   <button id="btnTorch" onclick="cmd('torch')">Torch: off</button>
   <button onclick="goFs()">Fullscreen</button>
   <a class="btn" href="/snapshot" download="tvremote-snapshot.jpg">Save snapshot</a>
+  <a class="btn" href="/download/webcam.bat" download="TvRemote-Webcam.bat" style="border-color:#22a99a;background:#134e4a;color:#ccfbf1">Download 1-Click Virtual Webcam (.bat)</a>
   <a class="btn" href="/download/speaker.bat" download="TvRemote-Speaker.bat" style="border-color:#22a99a;background:#134e4a;color:#ccfbf1">Download 1-Click PC Speaker (.bat)</a>
 </div>
-<div class="hint">OBS Virtual Camera: Add Media Source pointing to <code>/video</code>. For PC Speaker audio (no repo needed), click <strong>Download 1-Click PC Speaker (.bat)</strong> above and double-click it on Windows.</div>
+<div class="hint">For Windows Camera / Zoom / Meet / Teams: install OBS Studio once (for its free signed Virtual Camera driver), then click <strong>Download 1-Click Virtual Webcam (.bat)</strong> and double-click it — no need to open OBS!</div>
 <script>
 async function refresh(){
   try{
@@ -170,6 +171,89 @@ refresh(); setInterval(refresh, 3000);
                 appendLine("pause")
             }.replace("\n", "\r\n")
         }
+
+        /** Self-contained Windows .bat that pipes the phone's /video MJPEG stream into OBS Virtual Camera (pyvirtualcam). */
+        fun downloadableWebcamBat(fallbackIp: String, webcamPort: Int = DEFAULT_PORT): String {
+            val safeIp = fallbackIp.trim()
+            return buildString {
+                appendLine("@echo off")
+                appendLine("title TvRemote Virtual Webcam Bridge")
+                appendLine("echo ============================================")
+                appendLine("echo   TvRemote 1-Click Virtual Webcam (Windows)")
+                appendLine("echo ============================================")
+                appendLine("where python >nul 2>nul")
+                appendLine("if errorlevel 1 (")
+                appendLine("  echo Python 3 is required. Download from https://www.python.org/downloads/")
+                appendLine("  pause & exit /b 1")
+                appendLine(")")
+                appendLine("python -c \"import pyvirtualcam, PIL, numpy\" >nul 2>nul")
+                appendLine("if errorlevel 1 (")
+                appendLine("  echo First-time setup: installing pyvirtualcam, pillow, numpy...")
+                appendLine("  python -m pip install --quiet pyvirtualcam pillow numpy")
+                appendLine(")")
+                appendLine("powershell -NoProfile -Command \"@'")
+                appendLine("import io, json, socket, sys, urllib.request")
+                appendLine("import numpy as np")
+                appendLine("from PIL import Image")
+                appendLine("import pyvirtualcam")
+                appendLine("FALLBACK_IP = '$safeIp'")
+                appendLine("PORT = $webcamPort")
+                appendLine("def find_phone():")
+                appendLine("    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)")
+                appendLine("    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)")
+                appendLine("    s.settimeout(1.2)")
+                appendLine("    try:")
+                appendLine("        for _ in range(3):")
+                appendLine("            try:")
+                appendLine("                s.sendto(b'TVREMOTE_DISCOVER', ('255.255.255.255', 50006))")
+                appendLine("                data, addr = s.recvfrom(1024)")
+                appendLine("                info = json.loads(data.decode('utf-8', 'ignore'))")
+                appendLine("                if info.get('app') == 'TvRemote':")
+                appendLine("                    return addr[0], int(info.get('webcam', PORT))")
+                appendLine("            except Exception:")
+                appendLine("                pass")
+                appendLine("    finally:")
+                appendLine("        s.close()")
+                appendLine("    return (FALLBACK_IP, PORT) if FALLBACK_IP else (None, PORT)")
+                appendLine("ip, port = find_phone()")
+                appendLine("if not ip:")
+                appendLine("    print('No TvRemote phone found. Tap Start PC Webcam on your phone first.')")
+                appendLine("    sys.exit(1)")
+                appendLine("url = f'http://{ip}:{port}/video'")
+                appendLine("print(f'Connecting to {url}...')")
+                appendLine("resp = urllib.request.urlopen(url, timeout=8)")
+                appendLine("buf = bytearray()")
+                appendLine("cam = None")
+                appendLine("try:")
+                appendLine("    while True:")
+                appendLine("        chunk = resp.read(16384)")
+                appendLine("        if not chunk: break")
+                appendLine("        buf.extend(chunk)")
+                appendLine("        start = buf.find(b'\\xff\\xd8')")
+                appendLine("        end = buf.find(b'\\xff\\xd9', start + 2) if start != -1 else -1")
+                appendLine("        if start != -1 and end != -1:")
+                appendLine("            jpg = bytes(buf[start:end+2])")
+                appendLine("            del buf[:end+2]")
+                appendLine("            img = Image.open(io.BytesIO(jpg)).convert('RGB')")
+                appendLine("            w, h = img.size")
+                appendLine("            if cam is None or cam.width != w or cam.height != h:")
+                appendLine("                if cam is not None: cam.close()")
+                appendLine("                cam = pyvirtualcam.Camera(width=w, height=h, fps=30)")
+                appendLine("                print(f'Virtual Webcam LIVE as: {cam.device} ({w}x{h}) — select it in Camera / Zoom / Meet / Teams!')")
+                appendLine("            cam.send(np.asarray(img))")
+                appendLine("            cam.sleep_until_next_frame()")
+                appendLine("except KeyboardInterrupt:")
+                appendLine("    pass")
+                appendLine("except Exception as e:")
+                appendLine("    print('Virtual camera error:', e)")
+                appendLine("    print('Tip: Install OBS Studio once (https://obsproject.com) so Windows has the signed OBS Virtual Camera driver.')")
+                appendLine("finally:")
+                appendLine("    if cam is not None: cam.close()")
+                appendLine("'@ | Set-Content -Encoding UTF8 (Join-Path \$env:TEMP 'tvremote_webcam_bridge.py')\"")
+                appendLine("python \"%TEMP%\\tvremote_webcam_bridge.py\"")
+                appendLine("pause")
+            }.replace("\n", "\r\n")
+        }
     }
 
     private val running = AtomicBoolean(false)
@@ -246,6 +330,7 @@ refresh(); setInterval(refresh, 3000);
             when {
                 path.startsWith("/video") -> streamVideo(socket, out)
                 path.startsWith("/snapshot") -> sendSnapshot(out)
+                path.startsWith("/download/webcam.bat") -> sendWebcamBat(out)
                 path.startsWith("/download/speaker.bat") -> sendSpeakerBat(out)
                 path.startsWith("/api/status") -> sendJson(out, onStatusJson?.invoke() ?: defaultStatusJson())
                 path.startsWith("/api/cmd") -> {
@@ -273,6 +358,18 @@ refresh(); setInterval(refresh, 3000);
         val header = "HTTP/1.1 200 OK\r\n" +
             "Content-Type: application/json; charset=utf-8\r\n" +
             "Cache-Control: no-store\r\n" +
+            "Content-Length: ${body.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.write(body)
+        out.flush()
+    }
+
+    private fun sendWebcamBat(out: OutputStream) {
+        val body = downloadableWebcamBat(PcToolsState.localIp).toByteArray(Charsets.UTF_8)
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/octet-stream\r\n" +
+            "Content-Disposition: attachment; filename=\"TvRemote-Webcam.bat\"\r\n" +
             "Content-Length: ${body.size}\r\n" +
             "Connection: close\r\n\r\n"
         out.write(header.toByteArray(Charsets.US_ASCII))

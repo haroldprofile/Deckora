@@ -102,16 +102,41 @@ object PcToolsState {
     fun detectLocalIpv4(): String {
         return try {
             val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            interfaces
-                .filter { it.isUp && !it.isLoopback }
-                .flatMap { it.inetAddresses.toList() }
-                .filterIsInstance<Inet4Address>()
-                .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
-                ?.hostAddress
-                .orEmpty()
+            val candidates = mutableListOf<Pair<String, String>>()
+            for (iface in interfaces) {
+                if (!iface.isUp || iface.isLoopback) continue
+                val name = iface.name.orEmpty().lowercase()
+                for (addr in iface.inetAddresses.toList()) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
+                        val ip = addr.hostAddress.orEmpty()
+                        if (ip.isNotEmpty()) candidates.add(name to ip)
+                    }
+                }
+            }
+            selectBestLanIpv4(candidates)
         } catch (_: Exception) {
             ""
         }
+    }
+
+    /**
+     * Prioritizes local Wi-Fi / hotspot / Wi-Fi Direct / Ethernet interfaces over
+     * cellular carrier-grade NAT (rmnet/ccmni/pdp) and VPN (tun/ppp) interfaces.
+     */
+    internal fun selectBestLanIpv4(candidates: List<Pair<String, String>>): String {
+        if (candidates.isEmpty()) return ""
+        fun score(name: String): Int = when {
+            name.startsWith("wlan") || name.startsWith("swlan") ||
+                name.startsWith("ap") || name.startsWith("wifi") -> 0
+            name.startsWith("p2p") || name.startsWith("eth") ||
+                name.startsWith("rndis") || name.startsWith("usb") -> 1
+            name.startsWith("rmnet") || name.startsWith("ccmni") ||
+                name.startsWith("pdp") || name.startsWith("wwan") ||
+                name.startsWith("tun") || name.startsWith("tap") ||
+                name.startsWith("ppp") || name.startsWith("dummy") -> 3
+            else -> 2
+        }
+        return candidates.minByOrNull { score(it.first.lowercase()) }?.second.orEmpty()
     }
 }
 
