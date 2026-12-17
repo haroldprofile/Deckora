@@ -2,15 +2,25 @@ package com.harold.tvremote
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 
 /**
  * Minimal, zero-dependency ISO/IEC 18004 QR Code encoder (Byte mode, EC Level L,
@@ -34,6 +44,34 @@ object QrCode {
             }
         }
         return ((data shl 10) or rem) xor 0x5412
+    }
+
+    fun encodeMatrix(text: String, maxVersion: Int = 10): Matrix? {
+        if (text.isBlank()) return null
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (bytes.size > 2048) return null
+        val clampedMaxVersion = maxVersion.coerceIn(1, 40)
+        val maxDim = 17 + 4 * clampedMaxVersion
+        return try {
+            val hints = mapOf(
+                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L,
+                EncodeHintType.CHARACTER_SET to "UTF-8",
+                EncodeHintType.MARGIN to 0
+            )
+            val bitMatrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, hints)
+            val w = bitMatrix.width
+            val h = bitMatrix.height
+            if (w <= 0 || w != h || w > maxDim) return null
+            val modules = BooleanArray(w * w)
+            for (r in 0 until w) {
+                for (c in 0 until w) {
+                    modules[r * w + c] = bitMatrix.get(c, r)
+                }
+            }
+            Matrix(w, modules)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun encode(text: String): Matrix? {
@@ -237,7 +275,25 @@ object QrCode {
 
 @Composable
 fun QrCodeBox(content: String, modifier: Modifier = Modifier) {
-    val matrix = remember(content) { QrCode.encode(content) } ?: return
+    val matrix = remember(content) { QrCode.encodeMatrix(content) }
+    if (matrix == null) {
+        val shape = RoundedCornerShape(14.dp)
+        Box(
+            modifier = modifier
+                .background(GlassSurface, shape)
+                .border(1.dp, GlassBorder, shape)
+                .padding(12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "QR unavailable for this payload",
+                color = TextDim,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center
+            )
+        }
+        return
+    }
     Canvas(
         modifier = modifier
             .background(Color.White, RoundedCornerShape(14.dp))

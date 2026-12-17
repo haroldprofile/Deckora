@@ -77,7 +77,7 @@ button.on{background:#134e4a;border-color:#22a99a;color:#ccfbf1}
   <a class="btn" href="/download/webcam.bat" download="TvRemote-Webcam.bat" style="border-color:#22a99a;background:#134e4a;color:#ccfbf1">Download 1-Click Virtual Webcam (.bat)</a>
   <a class="btn" href="/download/speaker.bat" download="TvRemote-Speaker.bat" style="border-color:#22a99a;background:#134e4a;color:#ccfbf1">Download 1-Click PC Speaker (.bat)</a>
 </div>
-<div class="hint">For Windows Camera / Zoom / Meet / Teams: install OBS Studio once (for its free signed Virtual Camera driver), then click <strong>Download 1-Click Virtual Webcam (.bat)</strong> and double-click it — no need to open OBS!</div>
+<div class="hint">For Windows Camera / Zoom / Meet / Teams: install OBS Studio once (for its free signed Virtual Camera driver), then click <strong>Download 1-Click Virtual Webcam (.bat)</strong> and double-click it — no need to open OBS! <a href="/pair" style="color:#22a99a">PC Quick-Pair Guide</a></div>
 <script>
 async function refresh(){
   try{
@@ -100,6 +100,79 @@ function goFs(){
 refresh(); setInterval(refresh, 3000);
 </script>
 </body></html>"""
+
+        private fun escapeHtml(raw: String): String =
+            raw.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;")
+
+        fun pairHtml(phoneIp: String = "", hubPort: Int = DEFAULT_PORT): String {
+            val host = escapeHtml(phoneIp.trim().ifEmpty { "<phone-ip>" })
+            return """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TvRemote Quick PC Setup</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0f172a;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:18px;gap:14px}
+.card{width:100%;max-width:760px;background:#1e293b;border:1px solid #334155;border-radius:18px;padding:18px 20px;box-shadow:0 12px 30px rgba(0,0,0,.4)}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px}
+.dot{width:10px;height:10px;border-radius:999px;background:#22c55e;box-shadow:0 0 10px #22c55e}
+.pill{font-size:12px;padding:5px 11px;border-radius:999px;background:#0f172a;border:1px solid #334155;color:#cbd5e1}
+h2{margin:0 0 8px 0;font-size:16px;color:#f8fafc}
+ol{margin:8px 0 0 18px;padding:0;line-height:1.6;color:#cbd5e1;font-size:14px}
+code{background:#0f172a;border:1px solid #334155;padding:2px 6px;border-radius:6px;color:#5eead4;font-size:13px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+a.btn{appearance:none;border:1px solid #334155;background:#0f172a;color:#f1f5f9;padding:10px 15px;border-radius:12px;font-size:13px;font-weight:600;text-decoration:none}
+a.btn.primary{border-color:#22a99a;background:#134e4a;color:#ccfbf1}
+.muted{color:#94a3b8;font-size:12px;margin-top:10px}
+</style></head>
+<body>
+<div class="card">
+  <div class="row">
+    <div class="brand"><span class="dot"></span>TvRemote Quick Setup (Zero Account)</div>
+    <span class="pill">Phone Hub: http://$host:$hubPort</span>
+  </div>
+  <div class="actions" style="margin-top:10px">
+    <span class="pill" id="hubStatus">Hub status: checking...</span>
+    <span class="pill" id="camStatus">Webcam: checking...</span>
+    <span class="pill" id="spkStatus">Wi-Fi Speaker: checking...</span>
+  </div>
+</div>
+<div class="card">
+  <h2>Pair Your PC in Under 1 Minute</h2>
+  <ol>
+    <li>On Windows, double-click <code>tools\Start-TvRemote-Input.bat</code> or run <code>python tools/pc_input_receiver.py</code> in a terminal (add <code>--tunnel auto</code> for cross-network access).</li>
+    <li>In TvRemote on your phone, tap <strong>Scan PC QR</strong> (Devices / Tools / Settings) and point the camera at the QR code shown by the PC receiver.</li>
+    <li>TvRemote fills the IP, port, and pairing token automatically and connects immediately — no login or account required.</li>
+  </ol>
+  <div class="actions">
+    <a class="btn primary" href="/">Open Phone Webcam Hub</a>
+    <a class="btn" href="/download/webcam.bat" download="TvRemote-Webcam.bat">Download Virtual Webcam (.bat)</a>
+    <a class="btn" href="/download/speaker.bat" download="TvRemote-Speaker.bat">Download PC Speaker (.bat)</a>
+  </div>
+  <div class="muted">Live phone status refreshes automatically via <code>/api/status</code>. Pairing tokens stay local on your devices and are never exposed on this page.</div>
+</div>
+<script>
+async function refreshStatus(){
+  try{
+    const r = await fetch('/api/status');
+    if(!r.ok) throw new Error('status');
+    const s = await r.json();
+    document.getElementById('hubStatus').textContent = 'Hub: online (' + (s.viewers || 0) + ' viewer' + (s.viewers===1?'':'s') + ')';
+    document.getElementById('camStatus').textContent = (s.front ? 'Front cam' : 'Back cam') + ' • ' + (s.hd720p ? '720p' : '480p');
+    document.getElementById('spkStatus').textContent = s.speakerRunning ? 'Wi-Fi Speaker: listening' : 'Wi-Fi Speaker: off';
+  }catch(_){
+    document.getElementById('hubStatus').textContent = 'Hub: standby';
+  }
+}
+refreshStatus();
+setInterval(refreshStatus, 3000);
+</script>
+</body></html>"""
+        }
 
         /** Self-contained Windows .bat that auto-installs pyaudiowpatch once, auto-discovers the phone, and streams PC audio. */
         fun downloadableSpeakerBat(fallbackIp: String, audioPort: Int = WifiAudioConfig.DEFAULT_PORT): String {
@@ -328,16 +401,17 @@ refresh(); setInterval(refresh, 3000);
             }
             val out = socket.getOutputStream()
             when {
-                path.startsWith("/video") -> streamVideo(socket, out)
-                path.startsWith("/snapshot") -> sendSnapshot(out)
+                path.startsWith("/video") || path.startsWith("/stream.mjpeg") -> streamVideo(socket, out)
+                path.startsWith("/snapshot") || path.startsWith("/shot.jpg") -> sendSnapshot(out)
                 path.startsWith("/download/webcam.bat") -> sendWebcamBat(out)
                 path.startsWith("/download/speaker.bat") -> sendSpeakerBat(out)
-                path.startsWith("/api/status") -> sendJson(out, onStatusJson?.invoke() ?: defaultStatusJson())
+                path.startsWith("/api/status") || path.startsWith("/status.json") -> sendJson(out, onStatusJson?.invoke() ?: defaultStatusJson())
                 path.startsWith("/api/cmd") -> {
                     val action = path.substringAfter("action=", "").substringBefore("&")
                     val json = onCommand?.invoke(action) ?: onStatusJson?.invoke() ?: defaultStatusJson()
                     sendJson(out, json)
                 }
+                path == "/pair" || path.startsWith("/pair?") || path.startsWith("/pair/") -> sendPairHtml(out)
                 else -> sendHtml(out)
             }
         } catch (_: Exception) {
@@ -393,6 +467,18 @@ refresh(); setInterval(refresh, 3000);
         val body = indexHtml().toByteArray(Charsets.UTF_8)
         val header = "HTTP/1.1 200 OK\r\n" +
             "Content-Type: text/html; charset=utf-8\r\n" +
+            "Content-Length: ${body.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.write(body)
+        out.flush()
+    }
+
+    private fun sendPairHtml(out: OutputStream) {
+        val body = pairHtml(PcToolsState.localIp, port).toByteArray(Charsets.UTF_8)
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: text/html; charset=utf-8\r\n" +
+            "Cache-Control: no-store\r\n" +
             "Content-Length: ${body.size}\r\n" +
             "Connection: close\r\n\r\n"
         out.write(header.toByteArray(Charsets.US_ASCII))

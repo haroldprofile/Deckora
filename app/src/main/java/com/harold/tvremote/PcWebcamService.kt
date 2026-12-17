@@ -93,51 +93,44 @@ object PcToolsState {
     fun videoStreamUrl(port: Int = MjpegHttpServer.DEFAULT_PORT): String =
         "${webcamUrl(port)}/video"
 
-    fun refreshLocalIp(): String {
-        val ip = detectLocalIpv4()
-        localIp = ip
+    @JvmOverloads
+    fun refreshLocalIp(context: Context? = null): String {
+        val ip = if (context != null) {
+            WifiNetworkResolver.resolveBestLocalIpv4(context) {
+                WifiNetworkResolver.enumerateIpv4Interfaces()
+            }
+        } else {
+            detectLocalIpv4()
+        }
+        updateLocalIpSafely(ip)
         return ip
     }
 
-    fun detectLocalIpv4(): String {
-        return try {
-            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            val candidates = mutableListOf<Pair<String, String>>()
-            for (iface in interfaces) {
-                if (!iface.isUp || iface.isLoopback) continue
-                val name = iface.name.orEmpty().lowercase()
-                for (addr in iface.inetAddresses.toList()) {
-                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                        val ip = addr.hostAddress.orEmpty()
-                        if (ip.isNotEmpty()) candidates.add(name to ip)
-                    }
-                }
+    internal fun updateLocalIpSafely(ip: String) {
+        try {
+            val mainLooper = Looper.getMainLooper()
+            if (mainLooper != null && Looper.myLooper() != mainLooper) {
+                Handler(mainLooper).post { localIp = ip }
+            } else {
+                localIp = ip
             }
-            selectBestLanIpv4(candidates)
-        } catch (_: Exception) {
-            ""
+        } catch (_: RuntimeException) {
+            localIp = ip
         }
     }
+
+    fun detectLocalIpv4(): String =
+        WifiNetworkResolver.selectPreferredIp(
+            wifiLinkIps = emptyList(),
+            otherInterfaceCandidates = WifiNetworkResolver.enumerateIpv4Interfaces()
+        )
 
     /**
      * Prioritizes local Wi-Fi / hotspot / Wi-Fi Direct / Ethernet interfaces over
      * cellular carrier-grade NAT (rmnet/ccmni/pdp) and VPN (tun/ppp) interfaces.
      */
-    internal fun selectBestLanIpv4(candidates: List<Pair<String, String>>): String {
-        if (candidates.isEmpty()) return ""
-        fun score(name: String): Int = when {
-            name.startsWith("wlan") || name.startsWith("swlan") ||
-                name.startsWith("ap") || name.startsWith("wifi") -> 0
-            name.startsWith("p2p") || name.startsWith("eth") ||
-                name.startsWith("rndis") || name.startsWith("usb") -> 1
-            name.startsWith("rmnet") || name.startsWith("ccmni") ||
-                name.startsWith("pdp") || name.startsWith("wwan") ||
-                name.startsWith("tun") || name.startsWith("tap") ||
-                name.startsWith("ppp") || name.startsWith("dummy") -> 3
-            else -> 2
-        }
-        return candidates.minByOrNull { score(it.first.lowercase()) }?.second.orEmpty()
-    }
+    internal fun selectBestLanIpv4(candidates: List<Pair<String, String>>): String =
+        WifiNetworkResolver.selectPreferredIp(emptyList(), candidates)
 }
 
 /**
@@ -346,11 +339,11 @@ class PcWebcamService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        PcToolsState.refreshLocalIp()
+        PcToolsState.refreshLocalIp(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        PcToolsState.refreshLocalIp()
+        PcToolsState.refreshLocalIp(this)
         val isStartAction = when (intent?.action) {
             ACTION_START_WEBCAM,
             ACTION_START_SPEAKER,
