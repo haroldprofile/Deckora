@@ -3,8 +3,10 @@ package com.harold.tvremote
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,8 +39,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun MyDevicePanel(vm: RemoteViewModel) {
+fun MyDevicePanel(
+    vm: RemoteViewModel,
+    onScanPcQr: (() -> Unit)? = null
+) {
     var customName by remember { mutableStateOf("") }
+    var myDevicesExpanded by rememberSaveable { mutableStateOf(true) }
 
     Column(
         modifier = Modifier
@@ -48,6 +55,18 @@ fun MyDevicePanel(vm: RemoteViewModel) {
     ) {
         // Animated Radar Device Scanner (Wi-Fi TVs, Wi-Fi/P2P Input PCs & Phones, Bluetooth)
         RadarScannerView(vm = vm)
+
+        if (onScanPcQr != null) {
+            Key3D(
+                label = "Scan PC Pairing QR",
+                modifier = Modifier.fillMaxWidth(),
+                base = Accent,
+                faceHeight = 46.dp,
+                fontSize = 14.sp
+            ) {
+                onScanPcQr()
+            }
+        }
 
         // Quick-control widget preview card (LIGHT / DARK / GLASSMORPHISM + Pin Widget)
         QuickControlCard(vm)
@@ -110,66 +129,104 @@ fun MyDevicePanel(vm: RemoteViewModel) {
             }
         }
 
-        SectionCardPublic("My devices") {
-            if (vm.savedDevices.isEmpty()) {
-                Text(
-                    "No saved devices yet. Pair a Wi-Fi TV, Wi-Fi Input target, Bluetooth device, or save a custom IR remote above.",
-                    color = TextDim,
-                    fontSize = 13.sp
-                )
-            } else {
-                vm.savedDevices.toList().forEach { device ->
-                    val isActive = vm.activeSavedDeviceId == device.id
-                    val subtitle = when (device.type) {
-                        SavedDeviceType.WIFI_TV -> "${device.brand?.label ?: "Wi-Fi TV"} · ${device.host}"
-                        SavedDeviceType.WIFI_INPUT -> if (device.id.startsWith("winput:p2p:")) {
-                            "Wi-Fi Direct · ${device.host}"
-                        } else {
-                            "Wi-Fi Input · ${device.host}"
-                        }
-                        SavedDeviceType.BLUETOOTH_HID ->
-                            "Bluetooth · ${device.btAddress}" + if (device.btMouse) " · Mouse on" else ""
-                        SavedDeviceType.CUSTOM_IR -> {
-                            val remote = vm.customIrRemotes.firstOrNull { it.id == device.irRemoteId }
-                            if (remote != null) {
-                                "${remote.applianceType} · ${remote.buttons.size} buttons"
-                            } else {
-                                "Custom IR · ${device.irRemoteId}"
+        Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { myDevicesExpanded = !myDevicesExpanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "My devices (${vm.savedDevices.size})",
+                        color = TextMain,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = when {
+                            vm.activeSavedDevice != null -> "Active: ${vm.activeSavedDevice?.name}"
+                            vm.savedDevices.isEmpty() -> "No saved devices yet"
+                            myDevicesExpanded -> "Tap Connect or Remove on any saved device"
+                            else -> "Tap Show to view ${vm.savedDevices.size} saved device(s)"
+                        },
+                        color = if (vm.activeSavedDevice != null) Good else TextDim,
+                        fontSize = 12.sp
+                    )
+                }
+                Key3D(
+                    label = if (myDevicesExpanded) "Hide ▲" else "Show ▼",
+                    modifier = Modifier.width(88.dp),
+                    base = if (myDevicesExpanded) Accent else KeyBase,
+                    faceHeight = 36.dp,
+                    fontSize = 12.sp
+                ) { myDevicesExpanded = !myDevicesExpanded }
+            }
+
+            AnimatedVisibility(visible = myDevicesExpanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (vm.savedDevices.isEmpty()) {
+                        Text(
+                            "No saved devices yet. Pair a Wi-Fi TV, Wi-Fi Input target, Bluetooth device, or save a custom IR remote above.",
+                            color = TextDim,
+                            fontSize = 13.sp
+                        )
+                    } else {
+                        vm.savedDevices.toList().forEach { device ->
+                            val isActive = vm.activeSavedDeviceId == device.id
+                            val subtitle = when (device.type) {
+                                SavedDeviceType.WIFI_TV -> "${device.brand?.label ?: "Wi-Fi TV"} · ${device.host}"
+                                SavedDeviceType.WIFI_INPUT -> if (device.id.startsWith("winput:p2p:")) {
+                                    "Wi-Fi Direct · ${device.host}"
+                                } else {
+                                    "Wi-Fi Input · ${device.host}"
+                                }
+                                SavedDeviceType.BLUETOOTH_HID ->
+                                    "Bluetooth · ${device.btAddress}" + if (device.btMouse) " · Mouse on" else ""
+                                SavedDeviceType.CUSTOM_IR -> {
+                                    val remote = vm.customIrRemotes.firstOrNull { it.id == device.irRemoteId }
+                                    if (remote != null) {
+                                        "${remote.applianceType} · ${remote.buttons.size} buttons"
+                                    } else {
+                                        "Custom IR · ${device.irRemoteId}"
+                                    }
+                                }
                             }
-                        }
-                    }
-                    Card3D(
-                        cornerRadius = 18.dp,
-                        elevated = true,
-                        accentBorder = if (isActive) DpadGlow else null,
-                        contentPadding = PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(device.name, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                Text(subtitle, color = TextDim, fontSize = 12.sp)
+                            Card3D(
+                                cornerRadius = 18.dp,
+                                elevated = true,
+                                accentBorder = if (isActive) DpadGlow else null,
+                                contentPadding = PaddingValues(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(device.name, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        Text(subtitle, color = TextDim, fontSize = 12.sp)
+                                    }
+                                    Badge3D(
+                                        text = device.type.label,
+                                        tone = if (isActive) Accent else TextDim
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Key3D(
+                                        label = if (isActive) "Active" else "Connect",
+                                        modifier = Modifier.weight(1f),
+                                        base = if (isActive) Accent else KeyBase,
+                                        faceHeight = 40.dp,
+                                        fontSize = 13.sp
+                                    ) { vm.selectAndConnectSavedDevice(device) }
+                                    Key3D(
+                                        label = "Remove",
+                                        modifier = Modifier.width(104.dp),
+                                        base = Danger,
+                                        faceHeight = 40.dp,
+                                        fontSize = 13.sp
+                                    ) { vm.removeSavedDevice(device.id) }
+                                }
                             }
-                            Badge3D(
-                                text = device.type.label,
-                                tone = if (isActive) Accent else TextDim
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Key3D(
-                                label = if (isActive) "Active" else "Connect",
-                                modifier = Modifier.weight(1f),
-                                base = if (isActive) Accent else KeyBase,
-                                faceHeight = 40.dp,
-                                fontSize = 13.sp
-                            ) { vm.selectAndConnectSavedDevice(device) }
-                            Key3D(
-                                label = "Remove",
-                                modifier = Modifier.width(104.dp),
-                                base = Danger,
-                                faceHeight = 40.dp,
-                                fontSize = 13.sp
-                            ) { vm.removeSavedDevice(device.id) }
                         }
                     }
                 }

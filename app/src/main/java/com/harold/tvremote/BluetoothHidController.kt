@@ -8,13 +8,19 @@ import android.bluetooth.BluetoothHidDevice
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.Executors
 
 object BluetoothSupport {
@@ -28,6 +34,18 @@ object BluetoothSupport {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return emptyList()
         return listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
             .filter { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
+    }
+
+    /** Runtime permissions required for scanning/discovering nearby classic Bluetooth devices. */
+    fun missingScanPermissions(ctx: Context): List<String> {
+        val required = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
+        } else {
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        return required.filter {
+            ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED
+        }
     }
 
     fun adapter(ctx: Context): BluetoothAdapter? =
@@ -44,7 +62,437 @@ object BluetoothSupport {
 
     @SuppressLint("MissingPermission")
     fun pairedDevices(ctx: Context): List<BluetoothDevice> =
-        if (problem(ctx) != null) emptyList() else adapter(ctx)?.bondedDevices.orEmpty().sortedBy { it.name }
+        if (problem(ctx) != null) {
+            emptyList()
+        } else {
+            try {
+                adapter(ctx)?.bondedDevices.orEmpty().sortedBy {
+                    try { it.name ?: it.address } catch (_: SecurityException) { it.address }
+                }
+            } catch (_: SecurityException) {
+                emptyList()
+            }
+        }
+}
+
+object BluetoothDiscoveryLogic {
+    fun normalizeMac(address: String): String = address.trim().uppercase()
+
+    /**
+     * Deduplicates discovered Bluetooth devices by normalized uppercase MAC address,
+     * preserves non-blank names / latest RSSI, and excludes any already-bonded device.
+     */
+    fun mergeAndFilterAvailable(
+        discovered: List<BluetoothDiscoveredDevice>,
+        bondedAddresses: Set<String>
+    ): List<BluetoothDiscoveredDevice> {
+        val normalizedBonded = bondedAddresses.map(::normalizeMac).filter { it.isNotEmpty() }.toSet()
+        val dedup = linkedMapOf<String, BluetoothDiscoveredDevice>()
+        discovered.forEach { dev ->
+            val mac = normalizeMac(dev.address)
+            if (mac.isEmpty() || mac in normalizedBonded || dev.bonded) return@forEach
+            val cleanName = dev.name.trim()
+            val prev = dedup[mac]
+            if (prev == null) {
+                dedup[mac] = dev.copy(
+                    name = cleanName.ifEmpty { mac },
+                    address = mac,
+                    bonded = false
+                )
+            } else {
+                val mergedName = when {
+                    cleanName.isNotEmpty() && !cleanName.equals(mac, ignoreCase = true) -> cleanName
+                    prev.name.isNotBlank() -> prev.name
+                    else -> mac
+                }
+                val mergedRssi = dev.rssi ?: prev.rssi
+                dedup[mac] = prev.copy(
+                    name = mergedName,
+                    address = mac,
+                    rssi = mergedRssi,
+                    bonded = false
+                )
+            }
+        }
+        return dedup.values.sortedWith(
+            compareByDescending<BluetoothDiscoveredDevice> { !it.name.equals(it.address, ignoreCase = true) }
+                .thenByDescending { it.rssi ?: Int.MIN_VALUE }
+                .thenBy { it.name.lowercase() }
+                .thenBy { it.address }
+        )
+    }
+}
+
+/**
+ * Self-contained classic Bluetooth discovery + bonding controller usable by both
+ * [RadarScannerView] and [BluetoothSection].
+ */
+@SuppressLint("MissingPermission")
+class BluetoothDiscoveryController(context: Context) {
+    private val appContext: Context = context.applicationContext ?: context
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val adapter: BluetoothAdapter? = BluetoothSupport.adapter(appContext)
+    private val discoveredRaw = linkedMapOf<String, BluetoothDiscoveredDevice>()
+
+    private val _state = MutableStateFlow(
+        BluetoothScanState(
+            scanning = false,
+            pairedDevices = readPairedDevices(),
+            availableDevices = emptyList(),
+            statusMessage = "",
+            btEnabled = isAdapterEnabled()
+        )
+    )
+    val state: StateFlow<BluetoothScanState> = _state.asStateFlow()
+
+    var onDeviceBonded: ((String) -> Unit)? = null
+
+    private var receiverRegistered = false
+    private var pendingDiscoveryAfterEnable = false
+    private var pendingBondAddress: String? = null
+    private var disposed = false
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (disposed || intent == null) return
+            when (intent.action) {
+                BluetoothDevice.ACTION_FOUND -> {
+                    val device = intent.btDeviceExtra() ?: return
+                    val mac = BluetoothDiscoveryLogic.normalizeMac(device.address ?: return)
+                    if (mac.isEmpty()) return
+                    val name = safeDeviceName(device).ifBlank { mac }
+                    val rssiShort = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE)
+                    val rssi = if (rssiShort != Short.MIN_VALUE) rssiShort.toInt() else null
+                    val bonded = isDeviceBonded(device)
+                    if (!bonded) {
+                        val prev = discoveredRaw[mac]
+                        val resolvedName = if (name != mac) name else prev?.name?.ifBlank { mac } ?: mac
+                        discoveredRaw[mac] = BluetoothDiscoveredDevice(
+                            name = resolvedName,
+                            address = mac,
+                            rssi = rssi ?: prev?.rssi,
+                            bonded = false
+                        )
+                    }
+                    publishState(statusMessage = "Found ${discoveredRaw.size} nearby Bluetooth device(s)")
+                }
+
+                BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                    val count = _state.value.availableDevices.size
+                    publishState(
+                        scanning = false,
+                        statusMessage = if (count == 0) {
+                            "Bluetooth scan finished — no new devices found."
+                        } else {
+                            "Bluetooth scan finished ($count available)."
+                        }
+                    )
+                }
+
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                    val enabled = btState == BluetoothAdapter.STATE_ON
+                    if (enabled && pendingDiscoveryAfterEnable) {
+                        pendingDiscoveryAfterEnable = false
+                        startDiscoveryInternal()
+                    } else if (btState == BluetoothAdapter.STATE_OFF) {
+                        pendingDiscoveryAfterEnable = false
+                        discoveredRaw.clear()
+                        publishState(
+                            scanning = false,
+                            btEnabled = false,
+                            statusMessage = "Bluetooth is off."
+                        )
+                    } else {
+                        publishState(btEnabled = enabled)
+                    }
+                }
+
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                    val device = intent.btDeviceExtra() ?: return
+                    val mac = BluetoothDiscoveryLogic.normalizeMac(device.address ?: return)
+                    val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)
+                    val prevBondState = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.ERROR)
+                    val label = safeDeviceName(device).ifBlank { mac }
+                    when (bondState) {
+                        BluetoothDevice.BOND_BONDING -> {
+                            publishState(statusMessage = "Pairing with $label...")
+                        }
+                        BluetoothDevice.BOND_BONDED -> {
+                            discoveredRaw.remove(mac)
+                            val wasTarget = pendingBondAddress == mac
+                            if (wasTarget) pendingBondAddress = null
+                            publishState(statusMessage = "Paired with $label.")
+                            if (wasTarget) {
+                                onDeviceBonded?.invoke(device.address)
+                            }
+                        }
+                        BluetoothDevice.BOND_NONE -> {
+                            val wasTarget = pendingBondAddress == mac
+                            if (wasTarget) pendingBondAddress = null
+                            val msg = if (prevBondState == BluetoothDevice.BOND_BONDING) {
+                                "Bluetooth pairing did not complete for $label."
+                            } else {
+                                _state.value.statusMessage
+                            }
+                            publishState(statusMessage = msg)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    init {
+        registerReceiverIfNeeded()
+    }
+
+    fun planScan(): BtScanStep = BluetoothEnableFlow.planScan(
+        btPresent = adapter != null,
+        missingPerms = BluetoothSupport.missingScanPermissions(appContext),
+        btEnabled = isAdapterEnabled()
+    )
+
+    fun refresh() {
+        if (disposed) return
+        publishState(btEnabled = isAdapterEnabled())
+    }
+
+    fun startDiscoveryAfterEnable() {
+        if (disposed) return
+        registerReceiverIfNeeded()
+        val a = adapter
+        if (a == null) {
+            publishState(scanning = false, btEnabled = false, statusMessage = "This phone has no Bluetooth.")
+            return
+        }
+        if (isAdapterEnabled()) {
+            pendingDiscoveryAfterEnable = false
+            startDiscoveryInternal()
+            return
+        }
+        pendingDiscoveryAfterEnable = true
+        publishState(
+            scanning = false,
+            btEnabled = false,
+            statusMessage = "Waiting for Bluetooth to finish turning on..."
+        )
+        // Poll briefly in case STATE_ON fired between ActivityResult and receiver delivery.
+        scheduleEnableCheck(attempt = 0)
+    }
+
+    private fun scheduleEnableCheck(attempt: Int) {
+        if (disposed || !pendingDiscoveryAfterEnable || attempt >= 12) return
+        mainHandler.postDelayed({
+            if (disposed || !pendingDiscoveryAfterEnable) return@postDelayed
+            if (isAdapterEnabled()) {
+                pendingDiscoveryAfterEnable = false
+                startDiscoveryInternal()
+            } else {
+                scheduleEnableCheck(attempt + 1)
+            }
+        }, 350L)
+    }
+
+    private fun startDiscoveryInternal() {
+        if (disposed) return
+        val step = planScan()
+        if (step != BtScanStep.READY_TO_SCAN) {
+            publishState(
+                scanning = false,
+                statusMessage = when (step) {
+                    BtScanStep.UNSUPPORTED_NO_ADAPTER -> "This phone has no Bluetooth."
+                    BtScanStep.REQUEST_PERMISSIONS -> "Allow Bluetooth scan permission first."
+                    BtScanStep.REQUEST_ENABLE_BT -> "Turn Bluetooth on first."
+                    BtScanStep.READY_TO_SCAN -> ""
+                }
+            )
+            return
+        }
+        val a = adapter ?: return
+        safeCancelDiscovery(a)
+        discoveredRaw.clear()
+        val started = try {
+            a.startDiscovery()
+        } catch (_: SecurityException) {
+            publishState(scanning = false, statusMessage = "Missing Bluetooth scan permission.")
+            return
+        }
+        if (started) {
+            publishState(
+                scanning = true,
+                btEnabled = true,
+                statusMessage = "Scanning for Bluetooth devices..."
+            )
+        } else {
+            publishState(
+                scanning = false,
+                btEnabled = true,
+                statusMessage = "Could not start Bluetooth discovery."
+            )
+        }
+    }
+
+    fun stopDiscovery() {
+        pendingDiscoveryAfterEnable = false
+        adapter?.let(::safeCancelDiscovery)
+        if (!disposed) {
+            publishState(scanning = false)
+        }
+    }
+
+    fun prepareForConnect() {
+        pendingDiscoveryAfterEnable = false
+        adapter?.let(::safeCancelDiscovery)
+        if (!disposed && _state.value.scanning) {
+            publishState(scanning = false)
+        }
+    }
+
+    fun pairDevice(address: String) {
+        if (disposed) return
+        val a = adapter ?: return
+        val mac = BluetoothDiscoveryLogic.normalizeMac(address)
+        if (mac.isEmpty()) return
+        safeCancelDiscovery(a)
+        try {
+            val device = a.getRemoteDevice(mac)
+            val label = safeDeviceName(device).ifBlank { mac }
+            if (isDeviceBonded(device)) {
+                pendingBondAddress = null
+                publishState(scanning = false, statusMessage = "Already paired with $label.")
+                onDeviceBonded?.invoke(device.address)
+                return
+            }
+            pendingBondAddress = mac
+            val started = device.createBond()
+            publishState(
+                scanning = false,
+                statusMessage = if (started) "Pairing with $label..." else "Could not start pairing with $label."
+            )
+            if (!started) pendingBondAddress = null
+        } catch (_: SecurityException) {
+            pendingBondAddress = null
+            publishState(scanning = false, statusMessage = "Missing Bluetooth connect permission.")
+        } catch (_: IllegalArgumentException) {
+            pendingBondAddress = null
+            publishState(scanning = false, statusMessage = "Invalid Bluetooth address: $mac")
+        }
+    }
+
+    fun dispose() {
+        if (disposed) return
+        disposed = true
+        pendingDiscoveryAfterEnable = false
+        pendingBondAddress = null
+        mainHandler.removeCallbacksAndMessages(null)
+        adapter?.let(::safeCancelDiscovery)
+        if (receiverRegistered) {
+            try {
+                appContext.unregisterReceiver(receiver)
+            } catch (_: RuntimeException) {
+            }
+            receiverRegistered = false
+        }
+    }
+
+    private fun registerReceiverIfNeeded() {
+        if (receiverRegistered || disposed) return
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        }
+        try {
+            ContextCompat.registerReceiver(
+                appContext,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            receiverRegistered = true
+        } catch (_: RuntimeException) {
+            receiverRegistered = false
+        }
+    }
+
+    private fun publishState(
+        scanning: Boolean = _state.value.scanning,
+        btEnabled: Boolean = isAdapterEnabled(),
+        statusMessage: String = _state.value.statusMessage
+    ) {
+        val paired = readPairedDevices()
+        val bondedMacs = paired.map { BluetoothDiscoveryLogic.normalizeMac(it.address) }.toSet()
+        val available = BluetoothDiscoveryLogic.mergeAndFilterAvailable(
+            discovered = discoveredRaw.values.toList(),
+            bondedAddresses = bondedMacs
+        )
+        _state.value = BluetoothScanState(
+            scanning = scanning,
+            pairedDevices = paired,
+            availableDevices = available,
+            statusMessage = statusMessage,
+            btEnabled = btEnabled
+        )
+    }
+
+    private fun readPairedDevices(): List<BluetoothDiscoveredDevice> {
+        val a = adapter ?: return emptyList()
+        if (!isAdapterEnabled()) return emptyList()
+        return try {
+            a.bondedDevices.orEmpty()
+                .map { d ->
+                    val mac = BluetoothDiscoveryLogic.normalizeMac(d.address.orEmpty())
+                    val name = safeDeviceName(d).ifBlank { mac }
+                    BluetoothDiscoveredDevice(
+                        name = name,
+                        address = mac,
+                        rssi = null,
+                        bonded = true
+                    )
+                }
+                .filter { it.address.isNotEmpty() }
+                .sortedBy { it.name.lowercase() }
+        } catch (_: SecurityException) {
+            emptyList()
+        }
+    }
+
+    private fun isAdapterEnabled(): Boolean = try {
+        adapter?.isEnabled == true
+    } catch (_: SecurityException) {
+        false
+    }
+
+    private fun safeDeviceName(device: BluetoothDevice): String = try {
+        device.name?.trim().orEmpty()
+    } catch (_: SecurityException) {
+        ""
+    }
+
+    private fun isDeviceBonded(device: BluetoothDevice): Boolean = try {
+        device.bondState == BluetoothDevice.BOND_BONDED
+    } catch (_: SecurityException) {
+        false
+    }
+
+    private fun safeCancelDiscovery(adapter: BluetoothAdapter) {
+        try {
+            if (adapter.isDiscovering) {
+                adapter.cancelDiscovery()
+            }
+        } catch (_: SecurityException) {
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun Intent.btDeviceExtra(): BluetoothDevice? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        } else {
+            getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+        }
 }
 
 /** The phone acts as a Bluetooth keyboard (and optional mouse) that the TV sees as an accessory. */
@@ -158,6 +606,7 @@ class BluetoothHidController(
 
     /** Sends a modifier + key combination, then releases everything. */
     override fun sendCombo(modifier: Int, usage: Int): SendResult {
+        notConnected()?.let { return it }
         pressKey(modifier, usage)
         releaseKeys()
         return SendResult.Ok

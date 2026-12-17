@@ -1,8 +1,12 @@
 package com.harold.tvremote
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -13,13 +17,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,15 +32,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +79,24 @@ enum class RadarDeviceKind(val badge: String) {
     BLUETOOTH("BT")
 }
 
+enum class RadarCategoryFilter(val label: String) {
+    ALL("All"),
+    WIFI_TV("TVs"),
+    PC_INPUT("PC/Input"),
+    BLUETOOTH("Bluetooth");
+
+    companion object {
+        fun fromName(raw: String?): RadarCategoryFilter =
+            values().firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: ALL
+    }
+}
+
+data class RadarFilterOptions(
+    val showPaired: Boolean = true,
+    val showAvailable: Boolean = true,
+    val categoryFilter: RadarCategoryFilter = RadarCategoryFilter.ALL
+)
+
 data class RadarDeviceNode(
     val id: String,
     val label: String,
@@ -77,7 +104,14 @@ data class RadarDeviceNode(
     val kind: RadarDeviceKind,
     val address: String,
     val port: Int = 0,
-    val isActive: Boolean = false
+    val isActive: Boolean = false,
+    val isPaired: Boolean = false
+)
+
+data class RadarPartitionedDevices(
+    val paired: List<RadarDeviceNode>,
+    val available: List<RadarDeviceNode>,
+    val radarNodes: List<RadarDeviceNode>
 )
 
 object RadarScannerLogic {
@@ -146,6 +180,203 @@ object RadarScannerLogic {
         return nodes
     }
 
+    fun matchesCategory(kind: RadarDeviceKind, filter: RadarCategoryFilter): Boolean = when (filter) {
+        RadarCategoryFilter.ALL -> true
+        RadarCategoryFilter.WIFI_TV -> kind == RadarDeviceKind.WIFI_TV
+        RadarCategoryFilter.PC_INPUT -> kind == RadarDeviceKind.WIFI_INPUT_PC ||
+            kind == RadarDeviceKind.WIFI_INPUT_PHONE ||
+            kind == RadarDeviceKind.WIFI_DIRECT
+        RadarCategoryFilter.BLUETOOTH -> kind == RadarDeviceKind.BLUETOOTH
+    }
+
+    fun partitionDevices(
+        wifiTvs: List<FoundTv>,
+        inputPeers: List<DiscoveredPcPeer>,
+        p2pPeers: List<WifiDirectPeer>,
+        pairedBtDevices: List<BluetoothDiscoveredDevice>,
+        availableBtDevices: List<BluetoothDiscoveredDevice>,
+        savedDevices: List<SavedDevice> = emptyList(),
+        activeHost: String = "",
+        activeBtAddress: String = "",
+        options: RadarFilterOptions = RadarFilterOptions()
+    ): RadarPartitionedDevices {
+        val cleanActiveHost = activeHost.trim()
+        val cleanActiveBt = BluetoothDiscoveryLogic.normalizeMac(activeBtAddress)
+
+        val pairedAll = mutableListOf<RadarDeviceNode>()
+        val pairedWifiTvHosts = mutableSetOf<String>()
+        val pairedInputHosts = mutableSetOf<String>()
+        val pairedBtMacs = mutableSetOf<String>()
+
+        pairedBtDevices.forEach { bt ->
+            val mac = BluetoothDiscoveryLogic.normalizeMac(bt.address)
+            if (mac.isEmpty() || !pairedBtMacs.add(mac)) return@forEach
+            pairedAll.add(
+                RadarDeviceNode(
+                    id = "bt:$mac",
+                    label = bt.name.ifBlank { mac },
+                    subtitle = mac,
+                    kind = RadarDeviceKind.BLUETOOTH,
+                    address = mac,
+                    isActive = cleanActiveBt == mac,
+                    isPaired = true
+                )
+            )
+        }
+
+        savedDevices.forEach { saved ->
+            when (saved.type) {
+                SavedDeviceType.WIFI_TV -> {
+                    val host = saved.host.trim()
+                    if (host.isNotEmpty() && pairedWifiTvHosts.add(host)) {
+                        pairedAll.add(
+                            RadarDeviceNode(
+                                id = "saved:${saved.id}",
+                                label = saved.name.ifBlank { host },
+                                subtitle = "${saved.brand?.label ?: "Wi-Fi TV"} · $host",
+                                kind = RadarDeviceKind.WIFI_TV,
+                                address = host,
+                                isActive = cleanActiveHost == host,
+                                isPaired = true
+                            )
+                        )
+                    }
+                }
+                SavedDeviceType.WIFI_INPUT -> {
+                    val host = saved.host.trim().ifEmpty { saved.remoteEndpoint.trim() }
+                    if (host.isNotEmpty() && pairedInputHosts.add(host)) {
+                        val isP2p = saved.id.startsWith("winput:p2p:")
+                        val kind = if (isP2p) RadarDeviceKind.WIFI_DIRECT else RadarDeviceKind.WIFI_INPUT_PC
+                        val sub = when {
+                            isP2p -> "Wi-Fi Direct · $host"
+                            saved.host.isNotBlank() -> "${saved.host.trim()}:${saved.port}"
+                            else -> saved.remoteEndpoint.trim()
+                        }
+                        pairedAll.add(
+                            RadarDeviceNode(
+                                id = "saved:${saved.id}",
+                                label = saved.name.ifBlank { host },
+                                subtitle = sub,
+                                kind = kind,
+                                address = host,
+                                port = saved.port,
+                                isActive = cleanActiveHost == host,
+                                isPaired = true
+                            )
+                        )
+                    }
+                }
+                SavedDeviceType.BLUETOOTH_HID -> {
+                    val mac = BluetoothDiscoveryLogic.normalizeMac(saved.btAddress)
+                    if (mac.isNotEmpty() && pairedBtMacs.add(mac)) {
+                        pairedAll.add(
+                            RadarDeviceNode(
+                                id = "bt:$mac",
+                                label = saved.name.ifBlank { mac },
+                                subtitle = mac,
+                                kind = RadarDeviceKind.BLUETOOTH,
+                                address = mac,
+                                isActive = cleanActiveBt == mac,
+                                isPaired = true
+                            )
+                        )
+                    }
+                }
+                SavedDeviceType.CUSTOM_IR -> Unit
+            }
+        }
+
+        val availableAll = mutableListOf<RadarDeviceNode>()
+        val seenAvailableTvHosts = mutableSetOf<String>()
+        wifiTvs.forEach { tv ->
+            val host = tv.host.trim()
+            if (host.isEmpty() || host in pairedWifiTvHosts || !seenAvailableTvHosts.add(host)) return@forEach
+            availableAll.add(
+                RadarDeviceNode(
+                    id = "tv:$host",
+                    label = tv.name.ifBlank { host },
+                    subtitle = host,
+                    kind = RadarDeviceKind.WIFI_TV,
+                    address = host,
+                    isActive = cleanActiveHost == host,
+                    isPaired = false
+                )
+            )
+        }
+
+        val seenAvailableInputHosts = mutableSetOf<String>()
+        inputPeers.forEach { peer ->
+            val host = peer.ip.trim()
+            if (host.isEmpty() || host in pairedInputHosts || !seenAvailableInputHosts.add(host)) return@forEach
+            val kind = if (peer.role.equals("pc", ignoreCase = true)) {
+                RadarDeviceKind.WIFI_INPUT_PC
+            } else {
+                RadarDeviceKind.WIFI_INPUT_PHONE
+            }
+            availableAll.add(
+                RadarDeviceNode(
+                    id = "input:$host",
+                    label = peer.name.ifBlank { host },
+                    subtitle = "$host:${peer.inputPort}",
+                    kind = kind,
+                    address = host,
+                    port = peer.inputPort,
+                    isActive = cleanActiveHost == host,
+                    isPaired = false
+                )
+            )
+        }
+
+        val seenP2pMacs = mutableSetOf<String>()
+        p2pPeers.forEach { p2p ->
+            val mac = BluetoothDiscoveryLogic.normalizeMac(p2p.deviceAddress)
+            if (mac.isEmpty() || !seenP2pMacs.add(mac)) return@forEach
+            availableAll.add(
+                RadarDeviceNode(
+                    id = "p2p:${p2p.deviceAddress}",
+                    label = p2p.deviceName.ifBlank { p2p.deviceAddress },
+                    subtitle = if (p2p.isGroupOwner) "Wi-Fi Direct GO" else "Wi-Fi Direct",
+                    kind = RadarDeviceKind.WIFI_DIRECT,
+                    address = p2p.deviceAddress,
+                    isPaired = false
+                )
+            )
+        }
+
+        BluetoothDiscoveryLogic.mergeAndFilterAvailable(availableBtDevices, pairedBtMacs).forEach { bt ->
+            val mac = BluetoothDiscoveryLogic.normalizeMac(bt.address)
+            availableAll.add(
+                RadarDeviceNode(
+                    id = "bt:$mac",
+                    label = bt.name.ifBlank { mac },
+                    subtitle = if (bt.rssi != null) "$mac · ${bt.rssi} dBm" else mac,
+                    kind = RadarDeviceKind.BLUETOOTH,
+                    address = mac,
+                    isActive = false,
+                    isPaired = false
+                )
+            )
+        }
+
+        val pairedFiltered = if (options.showPaired) {
+            pairedAll.filter { matchesCategory(it.kind, options.categoryFilter) }
+        } else {
+            emptyList()
+        }
+        val availableFiltered = if (options.showAvailable) {
+            availableAll.filter { matchesCategory(it.kind, options.categoryFilter) }
+        } else {
+            emptyList()
+        }
+        val radarNodes = pairedFiltered + availableFiltered
+
+        return RadarPartitionedDevices(
+            paired = pairedFiltered,
+            available = availableFiltered,
+            radarNodes = radarNodes
+        )
+    }
+
     /** Normalized polar coordinates `(dxFrac, dyFrac)` in `[-0.82, 0.82]` around radar center. */
     fun nodePolarOffset(index: Int, total: Int): Pair<Float, Float> {
         val safeTotal = total.coerceAtLeast(1)
@@ -157,9 +388,9 @@ object RadarScannerLogic {
 }
 
 /**
- * Reference Image 2 (middle) animated Radar Device Scanner with concentric rings,
- * rotating [DpadGlow] sector sweep, clickable discovered device nodes, `"Device searching"`
- * progress bar, Wi-Fi Direct peer connect, and manual IP connect.
+ * Animated Radar Device Scanner with concentric rings, rotating [DpadGlow] sector sweep,
+ * glassmorphic category & visibility filters, collapsible Paired vs. Available sections,
+ * and automated Bluetooth enable + discovery flow.
  */
 @SuppressLint("MissingPermission")
 @Composable
@@ -174,41 +405,159 @@ fun RadarScannerView(
     val glow = palette.dpadGlow
     val borderColor = GlassBorder
 
+    val store = remember(ctx) { AppStore(ctx) }
+    val btDiscovery = remember(ctx) { BluetoothDiscoveryController(ctx) }
+    val btScanState by btDiscovery.state.collectAsState()
+
     var manualIp by remember { mutableStateOf("") }
-    var btRefresh by remember { mutableStateOf(0) }
+    var filterOptions by remember(store) {
+        mutableStateOf(
+            RadarFilterOptions(
+                showPaired = store.radarShowPaired,
+                showAvailable = store.radarShowAvailable,
+                categoryFilter = RadarCategoryFilter.fromName(store.radarCategoryFilter)
+            )
+        )
+    }
+    var pairedExpanded by rememberSaveable { mutableStateOf(false) }
+    var availableExpanded by rememberSaveable { mutableStateOf(false) }
+    var btNonFatalNotice by remember { mutableStateOf("") }
+
+    fun updateFilterOptions(next: RadarFilterOptions) {
+        filterOptions = next
+        store.radarShowPaired = next.showPaired
+        store.radarShowAvailable = next.showAvailable
+        store.radarCategoryFilter = next.categoryFilter.name
+    }
+
+    DisposableEffect(btDiscovery) {
+        btDiscovery.onDeviceBonded = { bondedAddress ->
+            btDiscovery.prepareForConnect()
+            vm.selectMode(ConnectionMode.BLUETOOTH)
+            vm.selectBluetoothDevice(bondedAddress)
+            vm.connect()
+            onDeviceConnected?.invoke()
+        }
+        btDiscovery.refresh()
+        onDispose {
+            btDiscovery.onDeviceBonded = null
+            btDiscovery.dispose()
+        }
+    }
+
     val p2pPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         vm.startWifiDirectDiscovery()
     }
 
-    val btPairs = remember(btRefresh, vm.btAddress) {
-        BluetoothSupport.pairedDevices(ctx).map { (it.name ?: it.address) to it.address }
+    fun startWifiAndP2pScan() {
+        vm.scan()
+        vm.scanWifiInputPeers()
+        val missingP2p = vm.wifiDirectMissingPermissions()
+        if (missingP2p.isEmpty()) {
+            vm.startWifiDirectDiscovery()
+        }
     }
-    val nodes = remember(
+
+    val btEnableLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            btNonFatalNotice = ""
+            btDiscovery.startDiscoveryAfterEnable()
+        } else {
+            btNonFatalNotice = "Bluetooth remained off — scanning Wi-Fi & Wi-Fi Direct devices only."
+        }
+        startWifiAndP2pScan()
+    }
+
+    val btPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        when (btDiscovery.planScan()) {
+            BtScanStep.READY_TO_SCAN -> {
+                btNonFatalNotice = ""
+                btDiscovery.startDiscoveryAfterEnable()
+                startWifiAndP2pScan()
+            }
+            BtScanStep.REQUEST_ENABLE_BT -> {
+                btEnableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            }
+            BtScanStep.REQUEST_PERMISSIONS -> {
+                btNonFatalNotice = "Bluetooth scan permission denied — scanning Wi-Fi & Wi-Fi Direct devices only."
+                startWifiAndP2pScan()
+            }
+            BtScanStep.UNSUPPORTED_NO_ADAPTER -> {
+                btNonFatalNotice = "Bluetooth unavailable — scanning Wi-Fi & Wi-Fi Direct devices only."
+                startWifiAndP2pScan()
+            }
+        }
+    }
+
+    fun triggerFullScan() {
+        availableExpanded = true
+        btDiscovery.refresh()
+        when (btDiscovery.planScan()) {
+            BtScanStep.READY_TO_SCAN -> {
+                btNonFatalNotice = ""
+                btDiscovery.startDiscoveryAfterEnable()
+                startWifiAndP2pScan()
+            }
+            BtScanStep.REQUEST_PERMISSIONS -> {
+                val missing = BluetoothSupport.missingScanPermissions(ctx)
+                if (missing.isNotEmpty()) {
+                    btPermLauncher.launch(missing.toTypedArray())
+                } else {
+                    startWifiAndP2pScan()
+                }
+            }
+            BtScanStep.REQUEST_ENABLE_BT -> {
+                btEnableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            }
+            BtScanStep.UNSUPPORTED_NO_ADAPTER -> {
+                btNonFatalNotice = "Bluetooth unavailable — scanning Wi-Fi & Wi-Fi Direct devices only."
+                startWifiAndP2pScan()
+            }
+        }
+    }
+
+    val activeHost = if (vm.connectionMode == ConnectionMode.WIFI_INPUT) vm.wifiInputHost else vm.ip
+    val partitioned = remember(
         vm.found.toList(),
         vm.wifiInputDiscoveredPeers,
         vm.wifiDirectState.peers,
-        btPairs,
-        vm.ip,
-        vm.wifiInputHost,
-        vm.btAddress
+        btScanState.pairedDevices,
+        btScanState.availableDevices,
+        vm.savedDevices.toList(),
+        activeHost,
+        vm.btAddress,
+        filterOptions
     ) {
-        val activeHost = if (vm.connectionMode == ConnectionMode.WIFI_INPUT) vm.wifiInputHost else vm.ip
-        RadarScannerLogic.buildNodes(
+        RadarScannerLogic.partitionDevices(
             wifiTvs = vm.found.toList(),
             inputPeers = vm.wifiInputDiscoveredPeers,
             p2pPeers = vm.wifiDirectState.peers,
-            btDevices = btPairs,
-            activeHost = activeHost.trim(),
-            activeBtAddress = vm.btAddress
+            pairedBtDevices = btScanState.pairedDevices,
+            availableBtDevices = btScanState.availableDevices,
+            savedDevices = vm.savedDevices.toList(),
+            activeHost = activeHost,
+            activeBtAddress = vm.btAddress,
+            options = filterOptions
         )
     }
 
     val isSearching = vm.scanning ||
         vm.scanningWifiInputPeers ||
+        btScanState.scanning ||
         vm.wifiDirectState.phase == WifiDirectPhase.DISCOVERING ||
         vm.wifiDirectState.phase == WifiDirectPhase.CONNECTING
+
+    LaunchedEffect(isSearching, partitioned.available.size) {
+        if (isSearching || btScanState.availableDevices.isNotEmpty()) {
+            availableExpanded = true
+        }
+    }
 
     val transition = rememberInfiniteTransition(label = "radarSweep")
     val sweepAngle by transition.animateFloat(
@@ -230,17 +579,19 @@ fun RadarScannerView(
         label = "radarProgress"
     )
 
-    fun triggerFullScan() {
-        btRefresh++
-        vm.scan()
-        vm.scanWifiInputPeers()
-        val missingP2p = vm.wifiDirectMissingPermissions()
-        if (missingP2p.isEmpty()) {
-            vm.startWifiDirectDiscovery()
-        }
-    }
-
     fun activateNode(node: RadarDeviceNode) {
+        if (node.id.startsWith("saved:")) {
+            val savedId = node.id.removePrefix("saved:")
+            val saved = vm.savedDevices.firstOrNull { it.id == savedId }
+            if (saved != null) {
+                if (saved.type == SavedDeviceType.BLUETOOTH_HID) {
+                    btDiscovery.prepareForConnect()
+                }
+                vm.selectAndConnectSavedDevice(saved)
+                onDeviceConnected?.invoke()
+                return
+            }
+        }
         when (node.kind) {
             RadarDeviceKind.WIFI_TV -> {
                 vm.selectMode(ConnectionMode.WIFI)
@@ -269,10 +620,15 @@ fun RadarScannerView(
                 }
             }
             RadarDeviceKind.BLUETOOTH -> {
-                vm.selectMode(ConnectionMode.BLUETOOTH)
-                vm.selectBluetoothDevice(node.address)
-                vm.connect()
-                onDeviceConnected?.invoke()
+                if (node.isPaired) {
+                    btDiscovery.prepareForConnect()
+                    vm.selectMode(ConnectionMode.BLUETOOTH)
+                    vm.selectBluetoothDevice(node.address)
+                    vm.connect()
+                    onDeviceConnected?.invoke()
+                } else {
+                    btDiscovery.pairDevice(node.address)
+                }
             }
         }
     }
@@ -291,32 +647,76 @@ fun RadarScannerView(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (nodes.isEmpty()) "Radar Device Scanner" else "Devices Found (${nodes.size})",
+                    text = if (partitioned.radarNodes.isEmpty()) {
+                        "Radar Device Scanner"
+                    } else {
+                        "Devices Found (${partitioned.radarNodes.size})"
+                    },
                     color = TextMain,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = when {
-                        isSearching -> "Scanning Wi-Fi TVs, PCs, Phones & Wi-Fi Direct..."
-                        nodes.isNotEmpty() -> "Tap any radar node below to connect"
-                        else -> "Tap Scan to discover nearby TVs, PCs & phones"
+                        isSearching -> "Scanning Wi-Fi TVs, PCs, Phones, P2P & Bluetooth..."
+                        partitioned.radarNodes.isNotEmpty() -> "Tap any radar node or expand lists below"
+                        else -> "Tap Scan to discover nearby TVs, PCs & Bluetooth devices"
                     },
                     color = TextDim,
                     fontSize = 12.sp
                 )
             }
             Badge3D(
-                text = if (isSearching) "SCANNING" else "${nodes.size} READY",
+                text = if (isSearching) "SCANNING" else "${partitioned.radarNodes.size} READY",
                 tone = if (isSearching) glow else Good
             )
+        }
+
+        // Glassmorphic Category Filter Chips + Paired/Available Visibility Toggles
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                RadarCategoryFilter.values().forEach { category ->
+                    val selected = filterOptions.categoryFilter == category
+                    RadarFilterChip(
+                        label = category.label,
+                        selected = selected,
+                        glowColor = glow
+                    ) {
+                        updateFilterOptions(filterOptions.copy(categoryFilter = category))
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                RadarFilterChip(
+                    label = if (filterOptions.showPaired) "Paired: Shown" else "Paired: Hidden",
+                    selected = filterOptions.showPaired,
+                    glowColor = Good
+                ) {
+                    updateFilterOptions(filterOptions.copy(showPaired = !filterOptions.showPaired))
+                }
+                RadarFilterChip(
+                    label = if (filterOptions.showAvailable) "Available: Shown" else "Available: Hidden",
+                    selected = filterOptions.showAvailable,
+                    glowColor = glow
+                ) {
+                    updateFilterOptions(filterOptions.copy(showAvailable = !filterOptions.showAvailable))
+                }
+            }
         }
 
         // Animated Radar Canvas + clickable floating nodes
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(250.dp),
+                .height(240.dp),
             contentAlignment = Alignment.Center
         ) {
             val density = androidx.compose.ui.platform.LocalDensity.current
@@ -328,7 +728,6 @@ fun RadarScannerView(
                 val c = Offset(size.width / 2f, size.height / 2f)
                 val maxR = minOf(size.width, size.height) * 0.44f
 
-                // Outer glow aura
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(glow.copy(alpha = if (isDark) 0.16f else 0.10f), Color.Transparent),
@@ -339,7 +738,6 @@ fun RadarScannerView(
                     center = c
                 )
 
-                // Rotating radar sweep sector
                 rotate(degrees = sweepAngle, pivot = c) {
                     drawCircle(
                         brush = Brush.sweepGradient(
@@ -354,7 +752,6 @@ fun RadarScannerView(
                     )
                 }
 
-                // Concentric dashed/solid radar rings
                 val ringFractions = listOf(0.38f, 0.68f, 0.96f)
                 ringFractions.forEachIndexed { idx, frac ->
                     val dash = if (idx == 1) PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f) else null
@@ -366,12 +763,10 @@ fun RadarScannerView(
                     )
                 }
 
-                // Crosshair axes
                 val axisColor = borderColor.copy(alpha = if (isDark) 0.25f else 0.55f)
                 drawLine(axisColor, Offset(c.x - maxR, c.y), Offset(c.x + maxR, c.y), 1.dp.toPx())
                 drawLine(axisColor, Offset(c.x, c.y - maxR), Offset(c.x, c.y + maxR), 1.dp.toPx())
 
-                // 12 radial tick marks on outer perimeter
                 for (i in 0 until 12) {
                     val deg = i * 30.0
                     val rad = deg * (PI / 180.0)
@@ -387,7 +782,6 @@ fun RadarScannerView(
                 }
             }
 
-            // Central Device Hub Icon
             GlassCircleButton(
                 onClick = { triggerFullScan() },
                 size = 54.dp,
@@ -398,8 +792,7 @@ fun RadarScannerView(
                 GlassIconCast(tint = tint, modifier = Modifier.size(22.dp))
             }
 
-            // Floating clickable device nodes (up to 6 on the rings so UI stays spacious)
-            val radarRingNodes = nodes.take(6)
+            val radarRingNodes = partitioned.radarNodes.take(6)
             radarRingNodes.forEachIndexed { idx, node ->
                 val (fx, fy) = RadarScannerLogic.nodePolarOffset(idx, radarRingNodes.size)
                 val dx = (fx * radiusPx).roundToInt()
@@ -441,7 +834,7 @@ fun RadarScannerView(
             }
         }
 
-        // "Device searching" glowing progress bar (matching Ref 2 middle bottom)
+        // Scanning progress bar & Bluetooth status
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -454,18 +847,24 @@ fun RadarScannerView(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium
                 )
-                if (vm.wifiDirectState.statusText.isNotBlank() && vm.wifiDirectState.phase != WifiDirectPhase.IDLE) {
+                val statusHint = when {
+                    btScanState.statusMessage.isNotBlank() -> btScanState.statusMessage
+                    vm.wifiDirectState.statusText.isNotBlank() && vm.wifiDirectState.phase != WifiDirectPhase.IDLE ->
+                        vm.wifiDirectState.statusText
+                    else -> ""
+                }
+                if (statusHint.isNotBlank()) {
                     Text(
-                        text = vm.wifiDirectState.statusText,
+                        text = statusHint,
                         color = TextDim,
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 180.dp)
+                        modifier = Modifier.widthIn(max = 190.dp)
                     )
                 }
             }
-            val barFillFrac = if (isSearching) searchBarFraction else if (nodes.isNotEmpty()) 1f else 0.14f
+            val barFillFrac = if (isSearching) searchBarFraction else if (partitioned.radarNodes.isNotEmpty()) 1f else 0.14f
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -483,9 +882,16 @@ fun RadarScannerView(
                     cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
                 )
             }
+            if (btNonFatalNotice.isNotBlank()) {
+                Text(
+                    text = btNonFatalNotice,
+                    color = Warn,
+                    fontSize = 12.sp
+                )
+            }
         }
 
-        // Action buttons: Scan All + Wi-Fi Direct P2P
+        // Action buttons: Scan All (automated BT enable + Wi-Fi/P2P) + Wi-Fi Direct P2P
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Key3D(
                 label = if (isSearching) "Scanning..." else "Scan nearby",
@@ -511,32 +917,70 @@ fun RadarScannerView(
             }
         }
 
-        // Clickable list for >6 devices or quick IP/BT selection
-        if (nodes.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                nodes.forEach { node ->
-                    val rowShape = RoundedCornerShape(14.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(rowShape)
-                            .background(GlassSurface, rowShape)
-                            .border(1.dp, if (node.isActive) glow else BorderSubtle, rowShape)
-                            .clickable { activateNode(node) }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Badge3D(text = node.kind.badge, tone = if (node.isActive) Good else Accent)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(node.label, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text(node.subtitle, color = TextDim, fontSize = 11.sp)
+        // Collapsible Paired Devices (N) Section
+        if (filterOptions.showPaired) {
+            RadarCollapsibleSection(
+                title = "Paired Devices (${partitioned.paired.size})",
+                subtitle = if (partitioned.paired.isEmpty()) {
+                    "No paired or saved devices matching filter"
+                } else if (pairedExpanded) {
+                    "Tap any paired device to connect"
+                } else {
+                    "Tap Show to view ${partitioned.paired.size} paired device(s)"
+                },
+                expanded = pairedExpanded,
+                onToggle = { pairedExpanded = !pairedExpanded }
+            ) {
+                if (partitioned.paired.isEmpty()) {
+                    Text(
+                        "No paired Bluetooth or saved Wi-Fi devices yet.",
+                        color = TextDim,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    partitioned.paired.forEach { node ->
+                        RadarDeviceRow(
+                            node = node,
+                            actionLabel = if (node.isActive) "Active" else "Connect",
+                            glowColor = glow,
+                            onClick = { activateNode(node) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Collapsible Available Devices (M) Section
+        if (filterOptions.showAvailable) {
+            RadarCollapsibleSection(
+                title = "Available Devices (${partitioned.available.size})",
+                subtitle = when {
+                    isSearching && partitioned.available.isEmpty() -> "Searching nearby devices..."
+                    partitioned.available.isEmpty() -> "Tap Scan nearby to discover devices"
+                    availableExpanded -> "Tap a device to pair or connect"
+                    else -> "Tap Show to view ${partitioned.available.size} available device(s)"
+                },
+                expanded = availableExpanded,
+                onToggle = { availableExpanded = !availableExpanded }
+            ) {
+                if (partitioned.available.isEmpty()) {
+                    Text(
+                        if (isSearching) "Listening for TVs, PCs, and Bluetooth devices..." else "No new devices discovered yet.",
+                        color = TextDim,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    partitioned.available.forEach { node ->
+                        val actionLabel = when {
+                            node.isActive -> "Active"
+                            node.kind == RadarDeviceKind.BLUETOOTH -> "Pair"
+                            else -> "Connect"
                         }
-                        Text(
-                            text = if (node.isActive) "Active" else "Connect",
-                            color = if (node.isActive) Good else glow,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
+                        RadarDeviceRow(
+                            node = node,
+                            actionLabel = actionLabel,
+                            glowColor = glow,
+                            onClick = { activateNode(node) }
                         )
                     }
                 }
@@ -578,5 +1022,140 @@ fun RadarScannerView(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RadarFilterChip(
+    label: String,
+    selected: Boolean,
+    glowColor: Color,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(50)
+    val bg = if (selected) {
+        Brush.verticalGradient(listOf(glowColor.copy(alpha = 0.28f), Accent.copy(alpha = 0.18f)))
+    } else {
+        Brush.verticalGradient(listOf(GlassSurfaceElevated, GlassSurface))
+    }
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(bg, shape)
+            .border(1.dp, if (selected) glowColor else GlassBorder, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = TextMain,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun RadarCollapsibleSection(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val containerShape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(containerShape)
+            .background(GlassSurface, containerShape)
+            .border(1.dp, GlassBorder, containerShape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = TextMain,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = subtitle,
+                    color = TextDim,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Key3D(
+                label = if (expanded) "Hide ▲" else "Show ▼",
+                modifier = Modifier.width(84.dp),
+                base = if (expanded) Accent else KeyBase,
+                faceHeight = 34.dp,
+                fontSize = 11.sp,
+                onClick = onToggle
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadarDeviceRow(
+    node: RadarDeviceNode,
+    actionLabel: String,
+    glowColor: Color,
+    onClick: () -> Unit
+) {
+    val rowShape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .background(GlassSurfaceElevated, rowShape)
+            .border(1.dp, if (node.isActive) glowColor else BorderSubtle, rowShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Badge3D(text = node.kind.badge, tone = if (node.isActive) Good else Accent)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = node.label,
+                color = TextMain,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = node.subtitle,
+                color = TextDim,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = actionLabel,
+            color = if (node.isActive) Good else glowColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
