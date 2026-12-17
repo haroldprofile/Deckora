@@ -965,12 +965,12 @@ fun PresenterPanel(vm: RemoteViewModel) {
                     )
                     if (spotlight.mode == "laser") {
                         drawCircle(
-                            color = Color(0xFFFF3B30).copy(alpha = 0.28f),
+                            color = palette.danger.copy(alpha = 0.28f),
                             radius = 18.dp.toPx(),
                             center = Offset(cx, cy)
                         )
                         drawCircle(
-                            color = Color(0xFFFF3B30),
+                            color = palette.danger,
                             radius = 6.dp.toPx(),
                             center = Offset(cx, cy)
                         )

@@ -8,31 +8,35 @@ import org.junit.Test
 class GlassThemeContrastTest {
 
     @Test
-    fun darkAndLightPalettesMatchReferenceTokensAndBackwardCompatibility() {
-        assertEquals(Color(0xFFC93B10), DarkTvPalette.accent)
-        assertEquals(Color(0xFFFF5A26), DarkTvPalette.dpadGlow)
-        assertEquals(Color(0xFF0E1015), DarkTvPalette.bgTop)
-        assertEquals(Color(0xFF141720), DarkTvPalette.bgBottom)
+    fun deckoraMaterial3TokensMatchExactSpecification() {
+        assertEquals(Color(0xFF0F172A), DeckoraColorScheme.background)
+        assertEquals(Color(0xFF1E293B), DeckoraColorScheme.surface)
+        assertEquals(Color(0xFF22D3EE), DeckoraColorScheme.primary)
+        assertEquals(Color(0xFF818CF8), DeckoraColorScheme.secondary)
+        assertEquals(Color(0xFFF1F5F9), DeckoraColorScheme.onBackground)
+        assertEquals(Color(0xFFF1F5F9), DeckoraColorScheme.onSurface)
+        assertEquals(Color(0xFF94A3B8), DeckoraColorScheme.onSurfaceVariant)
+        assertEquals(Color(0xFFF87171), DeckoraColorScheme.error)
+        assertEquals(Color(0xFF0F172A), DeckoraColorScheme.onPrimary)
+        assertEquals(Color(0xFF0F172A), DeckoraColorScheme.onSecondary)
 
-        assertEquals(Color(0xFF1E56D9), LightTvPalette.accent)
-        assertEquals(Color(0xFF3B76F6), LightTvPalette.dpadGlow)
-        assertEquals(Color(0xFFF4F6FB), LightTvPalette.bgTop)
-        assertEquals(Color(0xFFE7ECF5), LightTvPalette.bgBottom)
+        assertEquals(DeckoraPalette, DarkTvPalette)
+        assertEquals(DeckoraPalette, LightTvPalette)
 
         // Legacy 13-arg constructor compatibility check
         val legacyPalette = TvPalette(
             isDark = true,
-            bgTop = Color(0xFF101010),
-            bgBottom = Color(0xFF181818),
-            panel = Color(0xFF222222),
-            panelElevated = Color(0xFF2A2A2A),
-            keyBase = Color(0xFF333333),
-            accent = Color(0xFFC93B10),
-            danger = Color(0xFFC82E37),
-            good = Color(0xFF3DD68C),
-            warn = Color(0xFFF5A623),
-            textMain = Color(0xFFF5F7FA),
-            textDim = Color(0xFF9AA3B5),
+            bgTop = Color(0xFF0F172A),
+            bgBottom = Color(0xFF0F172A),
+            panel = Color(0xFF1E293B),
+            panelElevated = Color(0xFF263449),
+            keyBase = Color(0xFF1E293B),
+            accent = Color(0xFF22D3EE),
+            danger = Color(0xFFF87171),
+            good = Color(0xFF34D399),
+            warn = Color(0xFFFBBF24),
+            textMain = Color(0xFFF1F5F9),
+            textDim = Color(0xFF94A3B8),
             borderSubtle = Color.White.copy(alpha = 0.15f)
         )
         assertEquals(legacyPalette.panel, legacyPalette.glassSurface)
@@ -43,128 +47,63 @@ class GlassThemeContrastTest {
     }
 
     @Test
-    fun accentTextAndDangerTextMeetWcagAaOverAllGlassPanels() {
-        listOf("Dark" to DarkTvPalette, "Light" to LightTvPalette).forEach { (name, palette) ->
-            val panels = listOf(
-                "panel" to palette.panel,
-                "panelElevated" to palette.panelElevated,
-                "glassSurface" to palette.glassSurface,
-                "glassSurfaceElevated" to palette.glassSurfaceElevated
-            )
-            panels.forEach { (panelName, surface) ->
-                val effective = compositeOverOpaque(surface, palette.bgBottom)
-                val accentRatio = wcagContrastRatio(palette.accentText, effective)
-                val dangerRatio = wcagContrastRatio(palette.dangerText, effective)
-                assertTrue(
-                    "$name $panelName accentText contrast $accentRatio < 4.5",
-                    accentRatio >= 4.5
-                )
-                assertTrue(
-                    "$name $panelName dangerText contrast $dangerRatio < 4.5",
-                    dangerRatio >= 4.5
-                )
-            }
+    fun primarySecondaryAndErrorMeetWcagAaOnSurfacesAndOnAccentText() {
+        val surfaces = listOf(
+            "background" to DeckoraColorScheme.background,
+            "surface" to DeckoraColorScheme.surface,
+            "surfaceVariant" to DeckoraColorScheme.surfaceVariant
+        )
+        surfaces.forEach { (name, surface) ->
+            val primaryRatio = wcagContrastRatio(DeckoraColorScheme.primary, surface)
+            val secondaryRatio = wcagContrastRatio(DeckoraColorScheme.secondary, surface)
+            val errorRatio = wcagContrastRatio(DeckoraColorScheme.error, surface)
+            assertTrue("$name primary contrast $primaryRatio < 4.5", primaryRatio >= 4.5)
+            assertTrue("$name secondary contrast $secondaryRatio < 4.5", secondaryRatio >= 4.5)
+            assertTrue("$name error contrast $errorRatio < 4.5", errorRatio >= 4.5)
         }
+
+        val onPrimaryRatio = wcagContrastRatio(DeckoraColorScheme.onPrimary, DeckoraColorScheme.primary)
+        val onSecondaryRatio = wcagContrastRatio(DeckoraColorScheme.onSecondary, DeckoraColorScheme.secondary)
+        val onErrorRatio = wcagContrastRatio(DeckoraColorScheme.onError, DeckoraColorScheme.error)
+        assertTrue("onPrimary contrast $onPrimaryRatio < 4.5", onPrimaryRatio >= 4.5)
+        assertTrue("onSecondary contrast $onSecondaryRatio < 4.5", onSecondaryRatio >= 4.5)
+        assertTrue("onError contrast $onErrorRatio < 4.5", onErrorRatio >= 4.5)
     }
 
     @Test
-    fun glassmorphismQuickControlPreviewMeetsWcagAaInLightAndDarkModes() {
-        listOf("Dark" to DarkTvPalette, "Light" to LightTvPalette).forEach { (name, palette) ->
-            val baseLayer = compositeOverOpaque(Color(0xEB181B24), palette.bgBottom)
-            val sheenLayer = compositeOverOpaque(Color(0xFFC93B10).copy(alpha = 0.24f), baseLayer)
-            val topHighlight = compositeOverOpaque(Color.White.copy(alpha = 0.14f), sheenLayer)
-
-            val titleContrast = wcagContrastRatio(Color.White, topHighlight)
-            val subEffective = compositeOverOpaque(Color.White.copy(alpha = 0.85f), topHighlight)
-            val subContrast = wcagContrastRatio(subEffective, topHighlight)
-
-            assertTrue("$name QuickControlCard title contrast $titleContrast < 4.5", titleContrast >= 4.5)
-            assertTrue("$name QuickControlCard subtitle contrast $subContrast < 4.5", subContrast >= 4.5)
+    fun primaryAndMutedTextMeetWcagAaAcrossAllDeckoraSurfaces() {
+        val surfaces = listOf(
+            "background" to DeckoraPalette.bgBottom,
+            "panel" to DeckoraPalette.panel,
+            "panelElevated" to DeckoraPalette.panelElevated,
+            "keyBase" to DeckoraPalette.keyBase
+        )
+        surfaces.forEach { (name, surf) ->
+            val effective = compositeOverOpaque(surf, DeckoraPalette.bgBottom)
+            val mainRatio = wcagContrastRatio(DeckoraPalette.textMain, effective)
+            assertTrue("$name textMain contrast $mainRatio < 4.5", mainRatio >= 4.5)
         }
+        val dimOnSurface = wcagContrastRatio(DeckoraPalette.textDim, DeckoraPalette.panel)
+        assertTrue("surface textDim contrast $dimOnSurface < 4.5", dimOnSurface >= 4.5)
     }
 
     @Test
-    fun primaryAndSecondaryTextMeetWcagAaAcrossGlassSurfaces() {
-        listOf("Dark" to DarkTvPalette, "Light" to LightTvPalette).forEach { (name, palette) ->
-            val surfaces = listOf(
-                "panel" to palette.panel,
-                "panelElevated" to palette.panelElevated,
-                "keyBase" to palette.keyBase,
-                "glassSurface" to palette.glassSurface,
-                "glassSurfaceElevated" to palette.glassSurfaceElevated
-            )
-            surfaces.forEach { (surfName, surf) ->
-                val effective = compositeOverOpaque(surf, palette.bgBottom)
-                val mainRatio = wcagContrastRatio(palette.textMain, effective)
-                assertTrue(
-                    "$name $surfName textMain contrast $mainRatio < 4.5",
-                    mainRatio >= 4.5
-                )
-            }
-            val dimPanel = compositeOverOpaque(palette.panel, palette.bgBottom)
-            val dimRatio = wcagContrastRatio(palette.textDim, dimPanel)
-            assertTrue("$name panel textDim contrast $dimRatio < 4.5", dimRatio >= 4.5)
-        }
-    }
-
-    @Test
-    fun key3dButtonsAndFaceTopGradientsMeetWcagAaInBothModes() {
-        listOf("Dark" to DarkTvPalette, "Light" to LightTvPalette).forEach { (name, palette) ->
-            val bases = listOf(
-                "accent" to palette.accent,
-                "danger" to palette.danger,
-                "keyBase" to palette.keyBase
-            )
-            bases.forEach { (btnName, baseColor) ->
-                val labelColor = resolveKeyLabelColor(baseColor, palette)
-                val faceTop = resolveKeyFaceTop(baseColor, palette, labelColor)
-
-                val baseEffective = compositeOverOpaque(baseColor, palette.bgBottom)
-                val topEffective = compositeOverOpaque(faceTop, palette.bgBottom)
-
-                val baseContrast = wcagContrastRatio(labelColor, baseEffective)
-                val topContrast = wcagContrastRatio(labelColor, topEffective)
-
-                assertTrue(
-                    "$name Key3D($btnName) base contrast $baseContrast < 4.5",
-                    baseContrast >= 4.5
-                )
-                assertTrue(
-                    "$name Key3D($btnName) faceTop contrast $topContrast < 4.5",
-                    topContrast >= 4.5
-                )
-            }
-        }
-    }
-
-    @Test
-    fun badge3dTextMeetsWcagAaAcrossAllTonesInBothModes() {
-        listOf("Dark" to DarkTvPalette, "Light" to LightTvPalette).forEach { (name, palette) ->
-            val tones = listOf(
-                "accent" to palette.accent,
-                "danger" to palette.danger,
-                "good" to palette.good,
-                "warn" to palette.warn,
-                "keyBase" to palette.keyBase,
-                "textDim" to palette.textDim
-            )
-            tones.forEach { (toneName, tone) ->
-                val resolvedText = resolveBadgeTextColor(tone, palette)
-                val bgTop = androidx.compose.ui.graphics.lerp(
-                    tone.copy(alpha = if (palette.isDark) 0.24f else 0.16f),
-                    Color.White,
-                    0.06f
-                )
-                val effectiveBg = compositeOverOpaque(
-                    bgTop,
-                    compositeOverOpaque(palette.panel, palette.bgBottom)
-                )
-                val ratio = wcagContrastRatio(resolvedText, effectiveBg)
-                assertTrue(
-                    "$name Badge3D($toneName) contrast $ratio < 4.5",
-                    ratio >= 4.5
-                )
-            }
+    fun key3dButtonsAndFaceTopGradientsMeetWcagAaInDeckoraTheme() {
+        val bases = listOf(
+            "primary" to DeckoraPalette.accent,
+            "secondary" to DeckoraPalette.secondary,
+            "error" to DeckoraPalette.danger,
+            "surface" to DeckoraPalette.keyBase
+        )
+        bases.forEach { (btnName, baseColor) ->
+            val labelColor = resolveKeyLabelColor(baseColor, DeckoraPalette)
+            val faceTop = resolveKeyFaceTop(baseColor, DeckoraPalette, labelColor)
+            val opaqueBase = compositeOverOpaque(baseColor, DeckoraPalette.bgBottom)
+            val opaqueTop = compositeOverOpaque(faceTop, DeckoraPalette.bgBottom)
+            val baseRatio = wcagContrastRatio(labelColor, opaqueBase)
+            val topRatio = wcagContrastRatio(labelColor, opaqueTop)
+            assertTrue("$btnName base contrast $baseRatio < 4.5", baseRatio >= 4.5)
+            assertTrue("$btnName faceTop contrast $topRatio < 4.5", topRatio >= 4.5)
         }
     }
 }

@@ -216,34 +216,11 @@ fun SettingsTab(vm: RemoteViewModel) {
 
         // ----- APPEARANCE & ROTATION -----
         GlassSettingsGroup("APPEARANCE & ROTATION") {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    GlassIconPalette(tint = if (LocalTvPalette.current.isDark) DpadGlow else Accent)
-                    Text("Theme", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemeMode.values().forEach { mode ->
-                        Key3D(
-                            label = mode.label,
-                            modifier = Modifier.weight(1f),
-                            base = if (vm.themeMode == mode) Accent else KeyBase,
-                            faceHeight = 42.dp,
-                            fontSize = 13.sp
-                        ) { vm.selectThemeMode(mode) }
-                    }
-                }
-                Text(
-                    "System follows your device dark or light theme automatically.",
-                    color = TextDim,
-                    fontSize = 12.sp
-                )
-            }
+            GlassSettingsRow(
+                title = "Deckora Dark Theme",
+                subtitle = "Unified Material 3 dark slate palette (#0F172A · #22D3EE · #818CF8)",
+                icon = { GlassIconPalette(tint = Accent) }
+            )
 
             GlassSettingsDivider()
 

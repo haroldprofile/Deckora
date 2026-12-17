@@ -72,13 +72,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val vm: RemoteViewModel = viewModel()
-            val systemDark = isSystemInDarkTheme()
-            val darkTheme = when (vm.themeMode) {
-                ThemeMode.SYSTEM -> systemDark
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-            }
-            TvTheme(darkTheme = darkTheme) {
+            DeckoraTheme {
                 val view = LocalView.current
                 val statusBarColor = BgTop.toArgb()
                 val navBarColor = NavBarGlass.toArgb()
@@ -90,8 +84,8 @@ class MainActivity : ComponentActivity() {
                             window.statusBarColor = statusBarColor
                             window.navigationBarColor = navBarColor
                             val controller = WindowCompat.getInsetsController(window, view)
-                            controller.isAppearanceLightStatusBars = !darkTheme
-                            controller.isAppearanceLightNavigationBars = !darkTheme
+                            controller.isAppearanceLightStatusBars = false
+                            controller.isAppearanceLightNavigationBars = false
                         }
                     }
                 }

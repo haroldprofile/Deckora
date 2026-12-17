@@ -40,8 +40,13 @@ import androidx.compose.ui.unit.sp
 
 internal fun resolveKeyLabelColor(resolvedBase: Color, palette: TvPalette): Color {
     val opaqueBase = compositeOverOpaque(resolvedBase, palette.bgBottom)
-    val darkText = Color(0xFF141C2E)
-    return if (wcagRelativeLuminance(opaqueBase) > 0.30) darkText else Color.White
+    val darkText = palette.onAccent
+    val lightText = palette.textMain
+    return if (wcagContrastRatio(darkText, opaqueBase) >= wcagContrastRatio(lightText, opaqueBase)) {
+        darkText
+    } else {
+        lightText
+    }
 }
 
 /**

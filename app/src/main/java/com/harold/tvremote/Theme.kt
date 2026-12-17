@@ -1,9 +1,7 @@
 package com.harold.tvremote
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -11,6 +9,38 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import kotlin.math.pow
+
+// Deckora unified dark Material 3 color tokens
+val DeckoraBackground = Color(0xFF0F172A)
+val DeckoraSurface = Color(0xFF1E293B)
+val DeckoraSurfaceElevated = Color(0xFF212E42)
+val DeckoraPrimary = Color(0xFF22D3EE)
+val DeckoraSecondary = Color(0xFF818CF8)
+val DeckoraText = Color(0xFFF1F5F9)
+val DeckoraMuted = Color(0xFF94A3B8)
+val DeckoraError = Color(0xFFF87171)
+val DeckoraOnPrimary = Color(0xFF0F172A)
+val DeckoraOnSecondary = Color(0xFF0F172A)
+val DeckoraGood = Color(0xFF34D399)
+val DeckoraWarn = Color(0xFFFBBF24)
+val DeckoraBorder = Color(0x26F1F5F9)
+val DeckoraShadow = Color(0xFF070C18)
+
+val DeckoraColorScheme = darkColorScheme(
+    primary = DeckoraPrimary,
+    onPrimary = DeckoraOnPrimary,
+    secondary = DeckoraSecondary,
+    onSecondary = DeckoraOnSecondary,
+    background = DeckoraBackground,
+    onBackground = DeckoraText,
+    surface = DeckoraSurface,
+    onSurface = DeckoraText,
+    surfaceVariant = DeckoraSurfaceElevated,
+    onSurfaceVariant = DeckoraMuted,
+    outline = DeckoraBorder,
+    error = DeckoraError,
+    onError = DeckoraOnPrimary
+)
 
 @Immutable
 data class TvPalette(
@@ -27,67 +57,51 @@ data class TvPalette(
     val textMain: Color,
     val textDim: Color,
     val borderSubtle: Color,
-    val ambientGlow: Color = if (isDark) Color(0x38FF5A26) else Color(0x241E56D9),
+    val ambientGlow: Color = Color(0x2922D3EE),
     val glassSurface: Color = panel,
     val glassSurfaceElevated: Color = panelElevated,
     val glassBorder: Color = borderSubtle,
     val dpadGlow: Color = accent,
     val navBarGlass: Color = panel,
     val accentText: Color = accent,
-    val dangerText: Color = danger
+    val dangerText: Color = danger,
+    val secondary: Color = DeckoraSecondary,
+    val onAccent: Color = DeckoraOnPrimary,
+    val onSecondary: Color = DeckoraOnSecondary
 )
 
-// Deep obsidian glassmorphism with warm burnt-orange glow & contrast-safe surface accent.
-val DarkTvPalette = TvPalette(
+val DeckoraPalette = TvPalette(
     isDark = true,
-    bgTop = Color(0xFF0E1015),
-    bgBottom = Color(0xFF141720),
-    panel = Color(0xCC1B1E26),
-    panelElevated = Color(0xD9242834),
-    keyBase = Color(0xE6282C38),
-    accent = Color(0xFFC93B10),
-    danger = Color(0xFFC82E37),
-    good = Color(0xFF3DD68C),
-    warn = Color(0xFFF5A623),
-    textMain = Color(0xFFF5F7FA),
-    textDim = Color(0xFF9AA3B5),
-    borderSubtle = Color(0x26FFFFFF),
-    ambientGlow = Color(0x38FF5A26),
-    glassSurface = Color(0xB81E222B),
-    glassSurfaceElevated = Color(0xD9282D3B),
-    glassBorder = Color(0x2EFFFFFF),
-    dpadGlow = Color(0xFFFF5A26),
-    navBarGlass = Color(0xE6151821),
-    accentText = Color(0xFFFF7A4D),
-    dangerText = Color(0xFFFF6B70)
+    bgTop = DeckoraBackground,
+    bgBottom = DeckoraBackground,
+    panel = DeckoraSurface,
+    panelElevated = DeckoraSurfaceElevated,
+    keyBase = DeckoraSurface,
+    accent = DeckoraPrimary,
+    danger = DeckoraError,
+    good = DeckoraGood,
+    warn = DeckoraWarn,
+    textMain = DeckoraText,
+    textDim = DeckoraMuted,
+    borderSubtle = DeckoraBorder,
+    ambientGlow = Color(0x2922D3EE),
+    glassSurface = DeckoraSurface,
+    glassSurfaceElevated = DeckoraSurfaceElevated,
+    glassBorder = DeckoraBorder,
+    dpadGlow = DeckoraPrimary,
+    navBarGlass = DeckoraSurface,
+    accentText = DeckoraPrimary,
+    dangerText = DeckoraError,
+    secondary = DeckoraSecondary,
+    onAccent = DeckoraOnPrimary,
+    onSecondary = DeckoraOnSecondary
 )
 
-// Soft porcelain-white frosted glassmorphism with sapphire active highlights.
-val LightTvPalette = TvPalette(
-    isDark = false,
-    bgTop = Color(0xFFF4F6FB),
-    bgBottom = Color(0xFFE7ECF5),
-    panel = Color(0xD9FFFFFF),
-    panelElevated = Color(0xF0FFFFFF),
-    keyBase = Color(0xE6EEF2F8),
-    accent = Color(0xFF1E56D9),
-    danger = Color(0xFFC82838),
-    good = Color(0xFF127444),
-    warn = Color(0xFF9A5D00),
-    textMain = Color(0xFF141C2E),
-    textDim = Color(0xFF535E76),
-    borderSubtle = Color(0x1F141C2E),
-    ambientGlow = Color(0x241E56D9),
-    glassSurface = Color(0xCCFFFFFF),
-    glassSurfaceElevated = Color(0xF0FFFFFF),
-    glassBorder = Color(0xF2FFFFFF),
-    dpadGlow = Color(0xFF3B76F6),
-    navBarGlass = Color(0xE6F4F7FC),
-    accentText = Color(0xFF1E56D9),
-    dangerText = Color(0xFFC42434)
-)
+// Keep aliases pointing to the unified Deckora dark palette for backward compatibility.
+val DarkTvPalette = DeckoraPalette
+val LightTvPalette = DeckoraPalette
 
-val LocalTvPalette = staticCompositionLocalOf { DarkTvPalette }
+val LocalTvPalette = staticCompositionLocalOf { DeckoraPalette }
 
 val BgTop: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.bgTop
@@ -106,6 +120,9 @@ val KeyBase: Color
 
 val Accent: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.accent
+
+val SecondaryAccent: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.secondary
 
 val Danger: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.danger
@@ -153,11 +170,7 @@ val RimHighlight: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.glassBorder
 
 val DepthShadow: Color
-    @Composable @ReadOnlyComposable get() = if (LocalTvPalette.current.isDark) {
-        Color(0xFF07090D)
-    } else {
-        Color(0xFFC7D2E4)
-    }
+    @Composable @ReadOnlyComposable get() = DeckoraShadow
 
 /** Composites [foreground] over opaque [background] for accurate luminance & WCAG checks. */
 internal fun compositeOverOpaque(foreground: Color, background: Color): Color {
@@ -192,45 +205,19 @@ internal fun wcagContrastRatio(foreground: Color, background: Color): Double {
 }
 
 @Composable
-fun TvTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit
-) {
-    val palette = if (darkTheme) DarkTvPalette else LightTvPalette
-    val colorScheme = if (darkTheme) {
-        darkColorScheme(
-            primary = palette.accent,
-            onPrimary = Color.White,
-            background = palette.bgBottom,
-            onBackground = palette.textMain,
-            surface = palette.panel,
-            onSurface = palette.textMain,
-            surfaceVariant = palette.panelElevated,
-            onSurfaceVariant = palette.textDim,
-            outline = palette.textDim,
-            error = palette.danger,
-            onError = Color.White
-        )
-    } else {
-        lightColorScheme(
-            primary = palette.accent,
-            onPrimary = Color.White,
-            background = palette.bgBottom,
-            onBackground = palette.textMain,
-            surface = palette.panel,
-            onSurface = palette.textMain,
-            surfaceVariant = palette.panelElevated,
-            onSurfaceVariant = palette.textDim,
-            outline = palette.textDim,
-            error = palette.danger,
-            onError = Color.White
-        )
-    }
-
-    CompositionLocalProvider(LocalTvPalette provides palette) {
+fun DeckoraTheme(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalTvPalette provides DeckoraPalette) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = DeckoraColorScheme,
             content = content
         )
     }
+}
+
+@Composable
+fun TvTheme(
+    darkTheme: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    DeckoraTheme(content = content)
 }

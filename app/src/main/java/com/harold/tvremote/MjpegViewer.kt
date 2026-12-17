@@ -143,7 +143,7 @@ fun MjpegCameraViewer(
                 .fillMaxWidth()
                 .height(220.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF020617)),
+                .background(BgTop),
             contentAlignment = Alignment.Center
         ) {
             val current = frame

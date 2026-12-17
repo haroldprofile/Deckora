@@ -246,60 +246,35 @@ private fun QuickControlCard(vm: RemoteViewModel) {
         ?.let { d -> vm.customIrRemotes.firstOrNull { it.id == d.irRemoteId } }
 
     val cardShape = RoundedCornerShape(24.dp)
-    val cardTitleColor = when (style) {
-        WidgetStyle.LIGHT -> Color(0xFF141C2E)
-        WidgetStyle.DARK -> Color(0xFFF5F7FA)
-        WidgetStyle.GLASSMORPHISM -> Color.White
-    }
-    val cardSubColor = when (style) {
-        WidgetStyle.LIGHT -> Color(0xFF535E76)
-        WidgetStyle.DARK -> Color(0xFF9AA3B5)
-        WidgetStyle.GLASSMORPHISM -> Color.White.copy(alpha = 0.85f)
-    }
+    val cardTitleColor = TextMain
+    val cardSubColor = TextDim
     val cardKeyBase = when (style) {
-        WidgetStyle.LIGHT -> Color(0xE6EEF2F8)
-        WidgetStyle.DARK -> Color(0xE6282C38)
-        WidgetStyle.GLASSMORPHISM -> Color(0xFF2B3448)
+        WidgetStyle.LIGHT -> PanelElevated
+        WidgetStyle.DARK -> KeyBase
+        WidgetStyle.GLASSMORPHISM -> PanelElevated
     }
     val cardModifier = when (style) {
         WidgetStyle.LIGHT -> Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color(0xF5FFFFFF), Color(0xFFE7ECF5))), cardShape)
-            .border(1.dp, Color(0xF2FFFFFF), cardShape)
+            .background(PanelElevated, cardShape)
+            .border(1.dp, Accent.copy(alpha = 0.28f), cardShape)
         WidgetStyle.DARK -> Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color(0xFF1E222B), Color(0xFF141720))), cardShape)
-            .border(1.dp, Color.White.copy(alpha = 0.16f), cardShape)
+            .background(Panel, cardShape)
+            .border(1.dp, BorderSubtle, cardShape)
         WidgetStyle.GLASSMORPHISM -> Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xEB181B24),
-                        Color(0xEB222634)
-                    )
-                ),
-                cardShape
-            )
+            .background(Panel, cardShape)
             .background(
                 Brush.linearGradient(
                     listOf(
-                        Color(0xFFC93B10).copy(alpha = 0.24f),
-                        Color.Transparent
+                        Accent.copy(alpha = 0.14f),
+                        SecondaryAccent.copy(alpha = 0.08f)
                     )
                 ),
                 cardShape
             )
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.14f),
-                        Color.White.copy(alpha = 0.03f)
-                    )
-                ),
-                cardShape
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.34f), cardShape)
+            .border(1.dp, Accent.copy(alpha = 0.32f), cardShape)
     }
 
     Box(modifier = cardModifier.padding(16.dp)) {
