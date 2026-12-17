@@ -136,6 +136,30 @@ fun IrReplicateDialog(
         buttons = buttons.toList()
     )
 
+    fun applyImportedRemote(imported: CustomIrRemote) {
+        remoteId = imported.id
+        remoteName = imported.name
+        applianceType = imported.applianceType
+        columns = imported.columns.coerceIn(1, 4)
+        buttons.clear()
+        buttons.addAll(imported.buttons)
+    }
+
+    fun isFlipperIrContent(rawText: String, fileHint: String? = null): Boolean {
+        if (rawText.contains("Filetype:", ignoreCase = true) &&
+            rawText.contains("IR signals file", ignoreCase = true)
+        ) {
+            return true
+        }
+        return fileHint?.trim()?.endsWith(".ir", ignoreCase = true) == true
+    }
+
+    fun deriveRemoteNameFromUri(uriString: String?): String {
+        val rawName = uriString?.substringAfterLast('/')?.substringAfterLast(':') ?: return "Flipper IR Remote"
+        val base = rawName.substringBeforeLast('.').replace('_', ' ').trim()
+        return base.ifEmpty { "Flipper IR Remote" }
+    }
+
     val importFileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -144,16 +168,24 @@ fun IrReplicateDialog(
             val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             if (content.isNullOrBlank()) {
                 feedback = "Selected file is empty."
+            } else if (isFlipperIrContent(content, uri.lastPathSegment)) {
+                val suggestedName = remoteName.trim().ifEmpty { deriveRemoteNameFromUri(uri.lastPathSegment) }
+                FlipperIrParser.toCustomIrRemote(
+                    name = suggestedName,
+                    rawText = content,
+                    applianceType = applianceType,
+                    columns = columns
+                ).onSuccess { importedRemote ->
+                    vm.saveCustomIrRemote(importedRemote)
+                    applyImportedRemote(importedRemote)
+                    feedback = "Imported ${importedRemote.buttons.size} Flipper .ir buttons."
+                }.onFailure { err ->
+                    feedback = err.message ?: "Could not import Flipper .ir file."
+                }
             } else {
                 val res = vm.importCustomIrRemotes(content)
                 res.onSuccess { imported ->
-                    val first = imported.first()
-                    remoteId = first.id
-                    remoteName = first.name
-                    applianceType = first.applianceType
-                    columns = first.columns.coerceIn(1, 4)
-                    buttons.clear()
-                    buttons.addAll(first.buttons)
+                    applyImportedRemote(imported.first())
                     feedback = "Imported ${imported.size} custom IR remote(s)."
                 }.onFailure { err ->
                     feedback = err.message ?: "Could not import JSON file."
@@ -175,7 +207,7 @@ fun IrReplicateDialog(
                 .border(1.dp, GlassBorder, RoundedCornerShape(24.dp)),
             containerColor = PanelElevated,
             shape = RoundedCornerShape(24.dp),
-            title = { Text("Import custom IR JSON", color = TextMain, fontWeight = FontWeight.Bold) },
+            title = { Text("Import IR (.json or .ir)", color = TextMain, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -184,7 +216,7 @@ fun IrReplicateDialog(
                             importJsonText = it
                             importError = null
                         },
-                        label = { Text("Paste exported JSON") },
+                        label = { Text("Paste exported JSON or Flipper .ir text") },
                         minLines = 5,
                         maxLines = 8,
                         modifier = Modifier.fillMaxWidth()
@@ -192,29 +224,41 @@ fun IrReplicateDialog(
                     if (!importError.isNullOrEmpty()) {
                         Text(importError!!, color = DangerText, fontSize = 12.sp)
                     }
-                    Key3D("Open .json file", Modifier.fillMaxWidth(), faceHeight = 40.dp, fontSize = 13.sp) {
+                    Key3D("Open .json / .ir file", Modifier.fillMaxWidth(), faceHeight = 40.dp, fontSize = 13.sp) {
                         importError = null
-                        importFileLauncher.launch(arrayOf("application/json", "text/*"))
+                        importFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
                         showImportDialog = false
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val res = vm.importCustomIrRemotes(importJsonText)
-                    res.onSuccess { imported ->
-                        val first = imported.first()
-                        remoteId = first.id
-                        remoteName = first.name
-                        applianceType = first.applianceType
-                        columns = first.columns.coerceIn(1, 4)
-                        buttons.clear()
-                        buttons.addAll(first.buttons)
-                        importError = null
-                        feedback = "Imported ${imported.size} custom IR remote(s)."
-                        showImportDialog = false
-                    }.onFailure { err ->
-                        importError = err.message ?: "Invalid custom IR JSON."
+                    if (isFlipperIrContent(importJsonText)) {
+                        val suggestedName = remoteName.trim().ifEmpty { "Flipper IR Remote" }
+                        FlipperIrParser.toCustomIrRemote(
+                            name = suggestedName,
+                            rawText = importJsonText,
+                            applianceType = applianceType,
+                            columns = columns
+                        ).onSuccess { importedRemote ->
+                            vm.saveCustomIrRemote(importedRemote)
+                            applyImportedRemote(importedRemote)
+                            importError = null
+                            feedback = "Imported ${importedRemote.buttons.size} Flipper .ir buttons."
+                            showImportDialog = false
+                        }.onFailure { err ->
+                            importError = err.message ?: "Invalid Flipper .ir content."
+                        }
+                    } else {
+                        val res = vm.importCustomIrRemotes(importJsonText)
+                        res.onSuccess { imported ->
+                            applyImportedRemote(imported.first())
+                            importError = null
+                            feedback = "Imported ${imported.size} custom IR remote(s)."
+                            showImportDialog = false
+                        }.onFailure { err ->
+                            importError = err.message ?: "Invalid custom IR JSON."
+                        }
                     }
                 }) {
                     Text("Import", color = AccentText, fontWeight = FontWeight.SemiBold)
@@ -393,11 +437,16 @@ fun IrReplicateDialog(
                         val encodings = listOf(
                             IrEncoding.NEC,
                             IrEncoding.NEC_EXT,
+                            IrEncoding.NEC_EXT16,
+                            IrEncoding.NEC42,
+                            IrEncoding.NEC42_EXT,
                             IrEncoding.SAMSUNG32,
                             IrEncoding.SONY_SIRC_12,
                             IrEncoding.RC5,
+                            IrEncoding.RC5X,
                             IrEncoding.RC6,
                             IrEncoding.KASEIKYO,
+                            IrEncoding.PIONEER,
                             IrEncoding.RCA_56,
                             IrEncoding.RCA_38
                         )
@@ -407,11 +456,16 @@ fun IrReplicateDialog(
                                     val encLabel = when (enc) {
                                         IrEncoding.NEC -> "NEC"
                                         IrEncoding.NEC_EXT -> "NEC Ext"
+                                        IrEncoding.NEC_EXT16 -> "NEC 16"
+                                        IrEncoding.NEC42 -> "NEC42"
+                                        IrEncoding.NEC42_EXT -> "NEC42e"
                                         IrEncoding.SAMSUNG32 -> "Samsung"
                                         IrEncoding.SONY_SIRC_12 -> "Sony 12"
                                         IrEncoding.RC5 -> "RC5"
+                                        IrEncoding.RC5X -> "RC5X"
                                         IrEncoding.RC6 -> "RC6"
                                         IrEncoding.KASEIKYO -> "Kaseikyo"
+                                        IrEncoding.PIONEER -> "Pioneer"
                                         IrEncoding.RCA_56 -> "RCA 56k"
                                         IrEncoding.RCA_38 -> "RCA 38k"
                                         else -> enc.name
@@ -541,7 +595,7 @@ fun IrReplicateDialog(
                         }
                         feedback = "Copied JSON to clipboard and opened share sheet."
                     }
-                    Key3D("Import JSON", Modifier.weight(1f), faceHeight = 38.dp, fontSize = 12.sp) {
+                    Key3D("Import JSON / .ir", Modifier.weight(1f), faceHeight = 38.dp, fontSize = 12.sp) {
                         importError = null
                         showImportDialog = true
                     }

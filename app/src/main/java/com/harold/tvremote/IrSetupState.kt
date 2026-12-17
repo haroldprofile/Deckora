@@ -112,6 +112,30 @@ object IrSetupHelpers {
             IrAction.VOL_DOWN,
             IrAction.MUTE
         )
+        ApplianceCategory.PROJECTOR -> listOf(
+            IrAction.POWER,
+            IrAction.SOURCE,
+            IrAction.UP,
+            IrAction.OK
+        )
+        ApplianceCategory.STREAMING -> listOf(
+            IrAction.POWER,
+            IrAction.HOME,
+            IrAction.OK,
+            IrAction.BACK
+        )
+        ApplianceCategory.DVD_BLURAY -> listOf(
+            IrAction.POWER,
+            IrAction.PLAY,
+            IrAction.PAUSE,
+            IrAction.STOP
+        )
+        ApplianceCategory.LED_LIGHTING -> listOf(
+            IrAction.POWER,
+            IrAction.BRIGHTNESS_UP,
+            IrAction.BRIGHTNESS_DOWN,
+            IrAction.LED_MODE
+        )
     }
 
     fun encodeTestAction(profile: IrProfile, action: IrAction): IrSignal? {
@@ -222,6 +246,10 @@ object IrSetupHelpers {
         IrAction.CH_DOWN -> CustomIrButtonRole.CHANNEL
         IrAction.PLAY,
         IrAction.PAUSE,
+        IrAction.STOP,
+        IrAction.PREV,
+        IrAction.NEXT,
+        IrAction.EJECT,
         IrAction.REWIND,
         IrAction.FAST_FORWARD -> CustomIrButtonRole.MEDIA
         else -> CustomIrButtonRole.CUSTOM

@@ -1,0 +1,631 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "https://github.com/Lucaslhm/Flipper-IRDB",
+  "entries": [
+    {
+      "id": "flipper_proj_epson_1",
+      "brand": "Epson (Flipper-IRDB)",
+      "brandGroup": "Epson",
+      "category": "PROJECTOR",
+      "description": "Epson Projector (NECext IR)",
+      "file": "projectors/Epson.ir"
+    },
+    {
+      "id": "flipper_proj_benq_1",
+      "brand": "BenQ TH671ST",
+      "brandGroup": "BenQ",
+      "category": "PROJECTOR",
+      "description": "BenQ TH671ST Projector (NECext IR)",
+      "file": "projectors/BenQ_TH671ST.ir"
+    },
+    {
+      "id": "flipper_proj_benq_2",
+      "brand": "BenQ TK800M",
+      "brandGroup": "BenQ",
+      "category": "PROJECTOR",
+      "description": "BenQ TK800M 4K Projector (NECext IR)",
+      "file": "projectors/BenQ_TK800M.ir"
+    },
+    {
+      "id": "flipper_proj_optoma_1",
+      "brand": "Optoma UHZ45",
+      "brandGroup": "Optoma",
+      "category": "PROJECTOR",
+      "description": "Optoma UHZ45 Laser Projector (NEC IR)",
+      "file": "projectors/Optoma_UHZ45.ir"
+    },
+    {
+      "id": "flipper_proj_optoma_2",
+      "brand": "Optoma HD65",
+      "brandGroup": "Optoma",
+      "category": "PROJECTOR",
+      "description": "Optoma HD65 Projector (NECext IR)",
+      "file": "projectors/OPTOMA_HD65.ir"
+    },
+    {
+      "id": "flipper_proj_viewsonic_1",
+      "brand": "ViewSonic PA503W",
+      "brandGroup": "ViewSonic",
+      "category": "PROJECTOR",
+      "description": "ViewSonic PA503W Projector (NECext IR)",
+      "file": "projectors/ViewSonic_PA503W.ir"
+    },
+    {
+      "id": "flipper_proj_viewsonic_2",
+      "brand": "ViewSonic X1",
+      "brandGroup": "ViewSonic",
+      "category": "PROJECTOR",
+      "description": "ViewSonic X1 Smart Projector (NECext IR)",
+      "file": "projectors/ViewSonic_X1.ir"
+    },
+    {
+      "id": "flipper_proj_acer_1",
+      "brand": "Acer XL2530",
+      "brandGroup": "Acer",
+      "category": "PROJECTOR",
+      "description": "Acer XL2530 Projector (NEC IR)",
+      "file": "projectors/Acer_XL2530.ir"
+    },
+    {
+      "id": "flipper_proj_sony_1",
+      "brand": "Sony RM-PJ24",
+      "brandGroup": "Sony",
+      "category": "PROJECTOR",
+      "description": "Sony Projector (Sony SIRC 15-bit IR)",
+      "file": "projectors/Sony_RM_PJ24.ir"
+    },
+    {
+      "id": "flipper_proj_lg_1",
+      "brand": "LG PH300",
+      "brandGroup": "LG",
+      "category": "PROJECTOR",
+      "description": "LG CineBeam PH300 Projector (NEC IR)",
+      "file": "projectors/LG_PH300.ir"
+    },
+    {
+      "id": "flipper_proj_dell_1",
+      "brand": "Dell Projector",
+      "brandGroup": "Dell",
+      "category": "PROJECTOR",
+      "description": "Dell Projector (NECext IR)",
+      "file": "projectors/Dell_tsfm.ir"
+    },
+    {
+      "id": "flipper_proj_nec_1",
+      "brand": "NEC RD-477E",
+      "brandGroup": "NEC",
+      "category": "PROJECTOR",
+      "description": "NEC Projector (NECext IR)",
+      "file": "projectors/NEC_RD477E.ir"
+    },
+    {
+      "id": "flipper_proj_panasonic_1",
+      "brand": "Panasonic PT-AR100U",
+      "brandGroup": "Panasonic",
+      "category": "PROJECTOR",
+      "description": "Panasonic PT-AR100U Projector (Kaseikyo/Raw IR)",
+      "file": "projectors/Panasonic_PT_AR100U.ir"
+    },
+    {
+      "id": "flipper_stream_roku_1",
+      "brand": "Roku (Template 1)",
+      "brandGroup": "Roku",
+      "category": "STREAMING",
+      "description": "Roku Streaming Player (NECext IR)",
+      "file": "streaming/Roku.ir"
+    },
+    {
+      "id": "flipper_stream_roku_2",
+      "brand": "Roku 3 (Template 2)",
+      "brandGroup": "Roku",
+      "category": "STREAMING",
+      "description": "Roku 3 Streaming Player (NECext IR)",
+      "file": "streaming/Roku3.ir"
+    },
+    {
+      "id": "flipper_stream_roku_3",
+      "brand": "Roku (Template 3)",
+      "brandGroup": "Roku",
+      "category": "STREAMING",
+      "description": "Roku Streaming Stick / Box (NECext IR)",
+      "file": "streaming/Roku_dxD00pU.ir"
+    },
+    {
+      "id": "flipper_stream_apple_1",
+      "brand": "Apple TV 4K",
+      "brandGroup": "Apple TV",
+      "category": "STREAMING",
+      "description": "Apple TV 4K / Siri Remote IR (NECext)",
+      "file": "streaming/Apple_TV_4K_Gen2.ir"
+    },
+    {
+      "id": "flipper_stream_xiaomi_1",
+      "brand": "Xiaomi Mi Box",
+      "brandGroup": "Xiaomi Mi Box",
+      "category": "STREAMING",
+      "description": "Xiaomi Mi Box Android TV (Raw IR)",
+      "file": "streaming/Xiaomi_MiBox1.ir"
+    },
+    {
+      "id": "flipper_stream_mecool_1",
+      "brand": "Mecool KM6",
+      "brandGroup": "Mecool",
+      "category": "STREAMING",
+      "description": "Mecool KM6 Android TV Box (NEC IR)",
+      "file": "streaming/Mecool_KM6.ir"
+    },
+    {
+      "id": "flipper_stream_formuler_1",
+      "brand": "Formuler Z8",
+      "brandGroup": "Formuler",
+      "category": "STREAMING",
+      "description": "Formuler Z8 Media Streamer (NEC IR)",
+      "file": "streaming/Formuler_Z8.ir"
+    },
+    {
+      "id": "flipper_stream_mag_1",
+      "brand": "MAG Media Box",
+      "brandGroup": "MAG",
+      "category": "STREAMING",
+      "description": "MAG Streaming Media Box (NEC IR)",
+      "file": "streaming/MAG_TV_Box.ir"
+    },
+    {
+      "id": "flipper_dvd_sony_bd1",
+      "brand": "Sony Blu-ray (BDP-S1700)",
+      "brandGroup": "Sony",
+      "category": "DVD_BLURAY",
+      "description": "Sony BDP-S1700 Blu-ray (SIRC20/SIRC IR)",
+      "file": "dvd_bluray/Sony_BDPS1700.ir"
+    },
+    {
+      "id": "flipper_dvd_sony_bd2",
+      "brand": "Sony Blu-ray (RMT-VB201U)",
+      "brandGroup": "Sony",
+      "category": "DVD_BLURAY",
+      "description": "Sony RMT-VB201U Blu-ray (SIRC20 IR)",
+      "file": "dvd_bluray/Sony_RMT_VB201U.ir"
+    },
+    {
+      "id": "flipper_dvd_sony_dvd1",
+      "brand": "Sony DVD (RMT-D197A)",
+      "brandGroup": "Sony",
+      "category": "DVD_BLURAY",
+      "description": "Sony RMT-D197A DVD Player (SIRC20 IR)",
+      "file": "dvd_bluray/Sony_DVD_RMT_D197A.ir"
+    },
+    {
+      "id": "flipper_dvd_samsung_bd1",
+      "brand": "Samsung Blu-ray (UBD-K8500)",
+      "brandGroup": "Samsung",
+      "category": "DVD_BLURAY",
+      "description": "Samsung UBD-K8500 4K Blu-ray (Raw IR)",
+      "file": "dvd_bluray/Samsung_UBDK8500.ir"
+    },
+    {
+      "id": "flipper_dvd_samsung_bd2",
+      "brand": "Samsung Blu-ray (BD-D7500)",
+      "brandGroup": "Samsung",
+      "category": "DVD_BLURAY",
+      "description": "Samsung BD-D7500 Blu-ray (Raw IR)",
+      "file": "dvd_bluray/Samsung_BDD7500.ir"
+    },
+    {
+      "id": "flipper_dvd_lg_bd1",
+      "brand": "LG Blu-ray (BD650L)",
+      "brandGroup": "LG",
+      "category": "DVD_BLURAY",
+      "description": "LG BD650L Blu-ray (Samsung32/NECext IR)",
+      "file": "dvd_bluray/LG_BD650L.ir"
+    },
+    {
+      "id": "flipper_dvd_lg_bd2",
+      "brand": "LG Blu-ray (BD690)",
+      "brandGroup": "LG",
+      "category": "DVD_BLURAY",
+      "description": "LG BD690 Blu-ray (Samsung32 IR)",
+      "file": "dvd_bluray/LG_BD690.ir"
+    },
+    {
+      "id": "flipper_dvd_lg_dvd1",
+      "brand": "LG DVD (AKB35840202)",
+      "brandGroup": "LG",
+      "category": "DVD_BLURAY",
+      "description": "LG DVD Player (Samsung32 IR)",
+      "file": "dvd_bluray/LG_AKB35840202_DVD.ir"
+    },
+    {
+      "id": "flipper_dvd_panasonic_bd1",
+      "brand": "Panasonic Blu-ray (DMP-BDT167)",
+      "brandGroup": "Panasonic",
+      "category": "DVD_BLURAY",
+      "description": "Panasonic DMP-BDT167 Blu-ray (Kaseikyo IR)",
+      "file": "dvd_bluray/Panasonic_DMPBDT167.ir"
+    },
+    {
+      "id": "flipper_dvd_panasonic_bd2",
+      "brand": "Panasonic Blu-ray (DP-UB420)",
+      "brandGroup": "Panasonic",
+      "category": "DVD_BLURAY",
+      "description": "Panasonic DP-UB420 4K Blu-ray (Kaseikyo IR)",
+      "file": "dvd_bluray/Panasonic_DPUB420.ir"
+    },
+    {
+      "id": "flipper_dvd_panasonic_dvd1",
+      "brand": "Panasonic DVD (EUR7621070)",
+      "brandGroup": "Panasonic",
+      "category": "DVD_BLURAY",
+      "description": "Panasonic DVD Player (Kaseikyo IR)",
+      "file": "dvd_bluray/Panasonic_EUR7621070.ir"
+    },
+    {
+      "id": "flipper_dvd_pioneer_bd1",
+      "brand": "Pioneer Blu-ray (BDP-320)",
+      "brandGroup": "Pioneer",
+      "category": "DVD_BLURAY",
+      "description": "Pioneer BDP-320 Blu-ray (Pioneer 40kHz IR)",
+      "file": "dvd_bluray/Pioneer_BDP320.ir"
+    },
+    {
+      "id": "flipper_dvd_pioneer_bd2",
+      "brand": "Pioneer Blu-ray (BDP-43FD)",
+      "brandGroup": "Pioneer",
+      "category": "DVD_BLURAY",
+      "description": "Pioneer BDP-43FD Blu-ray (Pioneer 40kHz IR)",
+      "file": "dvd_bluray/Pioneer_BDP43FD.ir"
+    },
+    {
+      "id": "flipper_led_generic_44",
+      "brand": "Generic 44-Key RGB Strip",
+      "brandGroup": "Generic RGB",
+      "category": "LED_LIGHTING",
+      "description": "Generic 44-Key RGB LED Strip (NEC IR)",
+      "file": "led_lighting/44_LED_Strip.ir"
+    },
+    {
+      "id": "flipper_led_generic_bulb",
+      "brand": "Generic RGB Color Bulb",
+      "brandGroup": "Generic RGB",
+      "category": "LED_LIGHTING",
+      "description": "Generic RGB Color Bulb Remote (Raw IR)",
+      "file": "led_lighting/Color_Change_Bulb_Remote.ir"
+    },
+    {
+      "id": "flipper_led_govee_tv",
+      "brand": "Govee TV Backlights",
+      "brandGroup": "Govee",
+      "category": "LED_LIGHTING",
+      "description": "Govee TV LED Backlights (NEC IR)",
+      "file": "led_lighting/Govee_TV_Backlights.ir"
+    },
+    {
+      "id": "flipper_led_govee_strip",
+      "brand": "Govee Strip Lights",
+      "brandGroup": "Govee",
+      "category": "LED_LIGHTING",
+      "description": "Govee LED Strip Lights (NEC IR)",
+      "file": "led_lighting/Govee_Striplights.ir"
+    },
+    {
+      "id": "flipper_led_tuya_1",
+      "brand": "Tuya Sunset LED Lamp",
+      "brandGroup": "Tuya",
+      "category": "LED_LIGHTING",
+      "description": "Tuya RGB Sunset LED Lamp (NECext IR)",
+      "file": "led_lighting/Tuya_Sunset_LED_Lamp.ir"
+    },
+    {
+      "id": "flipper_led_monster_1",
+      "brand": "Monster Basics LED",
+      "brandGroup": "Monster",
+      "category": "LED_LIGHTING",
+      "description": "Monster Basics RGB LED Strip (NECext IR)",
+      "file": "led_lighting/LED_MONSTER_BASICS.ir"
+    },
+    {
+      "id": "flipper_led_keepsmile_1",
+      "brand": "Keepsmile LED Lights",
+      "brandGroup": "Keepsmile",
+      "category": "LED_LIGHTING",
+      "description": "Keepsmile RGB LED Strip (NECext IR)",
+      "file": "led_lighting/Keepsmile_Led_lights.ir"
+    },
+    {
+      "id": "flipper_ac_mitsubishi_1",
+      "brand": "Mitsubishi Split AC",
+      "brandGroup": "Mitsubishi",
+      "category": "AIR_CONDITIONER",
+      "description": "Mitsubishi MSH-GA71VB AC (Raw IR)",
+      "file": "acs/Mitsubishi_MSH_GA71VB.ir"
+    },
+    {
+      "id": "flipper_ac_toshiba_1",
+      "brand": "Toshiba RAS AC",
+      "brandGroup": "Toshiba",
+      "category": "AIR_CONDITIONER",
+      "description": "Toshiba RAS13SKV2E Split AC (Raw IR)",
+      "file": "acs/Toshiba_RAS13SKV2E.ir"
+    },
+    {
+      "id": "flipper_ac_toshiba_2",
+      "brand": "Toshiba RG57H4 AC",
+      "brandGroup": "Toshiba",
+      "category": "AIR_CONDITIONER",
+      "description": "Toshiba RG57H4 Split AC (Raw IR)",
+      "file": "acs/Toshiba_RG57H4.ir"
+    },
+    {
+      "id": "flipper_ac_york_1",
+      "brand": "York AC",
+      "brandGroup": "York",
+      "category": "AIR_CONDITIONER",
+      "description": "York Split Air Conditioner (Raw IR)",
+      "file": "acs/York_AC.ir"
+    },
+    {
+      "id": "flipper_ac_sharp_1",
+      "brand": "Sharp CVP10MX AC",
+      "brandGroup": "Sharp",
+      "category": "AIR_CONDITIONER",
+      "description": "Sharp CVP10MX Air Conditioner (Raw IR)",
+      "file": "acs/Sharp_CVP10MX.ir"
+    },
+    {
+      "id": "flipper_ac_daikin_f1",
+      "brand": "Daikin FTE35KV1 (Flipper)",
+      "brandGroup": "Daikin",
+      "category": "AIR_CONDITIONER",
+      "description": "Daikin FTE35KV1 Split AC (Raw IR)",
+      "file": "acs/Daikin_FTE35KV1.ir"
+    },
+    {
+      "id": "flipper_ac_lg_f1",
+      "brand": "LG LP1419IVSM (Flipper)",
+      "brandGroup": "LG",
+      "category": "AIR_CONDITIONER",
+      "description": "LG LP1419IVSM Inverter AC (Raw IR)",
+      "file": "acs/LG_LP1419IVSM.ir"
+    },
+    {
+      "id": "flipper_fan_dyson_am05",
+      "brand": "Dyson AM05 Hot+Cool",
+      "brandGroup": "Dyson",
+      "category": "FAN",
+      "description": "Dyson AM05 Hot+Cool Fan (Raw IR)",
+      "file": "fans/Dyson_AM05_Hot_Cool.ir"
+    },
+    {
+      "id": "flipper_fan_dyson_am07",
+      "brand": "Dyson AM07 Tower",
+      "brandGroup": "Dyson",
+      "category": "FAN",
+      "description": "Dyson AM07 Air Multiplier Tower (Raw IR)",
+      "file": "fans/Dyson_AM07.ir"
+    },
+    {
+      "id": "flipper_fan_dyson_am09",
+      "brand": "Dyson AM09 Hot+Cool",
+      "brandGroup": "Dyson",
+      "category": "FAN",
+      "description": "Dyson AM09 Jet Focus Fan (Raw IR)",
+      "file": "fans/Dyson_AM09.ir"
+    },
+    {
+      "id": "flipper_fan_honeywell_c152",
+      "brand": "Honeywell C152",
+      "brandGroup": "Honeywell",
+      "category": "FAN",
+      "description": "Honeywell C152 Tower Fan (NEC IR)",
+      "file": "fans/Honeywell_Fan_C152.ir"
+    },
+    {
+      "id": "flipper_fan_honeywell_hy",
+      "brand": "Honeywell HY041W",
+      "brandGroup": "Honeywell",
+      "category": "FAN",
+      "description": "Honeywell HY041W Fan (Raw IR)",
+      "file": "fans/Honeywell_Fan_HY041w.ir"
+    },
+    {
+      "id": "flipper_fan_lasko_1",
+      "brand": "Lasko Tower Fan",
+      "brandGroup": "Lasko",
+      "category": "FAN",
+      "description": "Lasko Oscillating Fan (Raw IR)",
+      "file": "fans/Lasko_Fan.ir"
+    },
+    {
+      "id": "flipper_fan_lasko_2",
+      "brand": "Lasko 2108 Fan",
+      "brandGroup": "Lasko",
+      "category": "FAN",
+      "description": "Lasko 2108 Tower Fan (Raw IR)",
+      "file": "fans/Lasko_Fan_2108.ir"
+    },
+    {
+      "id": "flipper_fan_mitsubishi_1",
+      "brand": "Mitsubishi R30J-HRV",
+      "brandGroup": "Mitsubishi",
+      "category": "FAN",
+      "description": "Mitsubishi R30J-HRV Stand Fan (Raw IR)",
+      "file": "fans/Mitsubishi_R30J-HRV.ir"
+    },
+    {
+      "id": "flipper_fan_vornado_1",
+      "brand": "Vornado OSCR37",
+      "brandGroup": "Vornado",
+      "category": "FAN",
+      "description": "Vornado OSCR37 Tower Circulator (NEC IR)",
+      "file": "fans/Vornado_OSCR37.ir"
+    },
+    {
+      "id": "flipper_audio_denon_avr",
+      "brand": "Denon AVR-2113CI",
+      "brandGroup": "Denon",
+      "category": "AUDIO",
+      "description": "Denon AVR-2113CI Receiver (Kaseikyo IR)",
+      "file": "audio/Denon_AVR-2113CI_Main.ir"
+    },
+    {
+      "id": "flipper_audio_denon_sb",
+      "brand": "Denon DHT-S216 Soundbar",
+      "brandGroup": "Denon",
+      "category": "AUDIO",
+      "description": "Denon DHT-S216 Soundbar (Kaseikyo IR)",
+      "file": "audio/Denon_DHT_S216.ir"
+    },
+    {
+      "id": "flipper_audio_yamaha_avr",
+      "brand": "Yamaha HTR-3063 AVR",
+      "brandGroup": "Yamaha",
+      "category": "AUDIO",
+      "description": "Yamaha HTR-3063 AV Receiver (NEC/NECext IR)",
+      "file": "audio/Yamaha_HTR3063.ir"
+    },
+    {
+      "id": "flipper_audio_yamaha_sb",
+      "brand": "Yamaha SR-B20A Soundbar",
+      "brandGroup": "Yamaha",
+      "category": "AUDIO",
+      "description": "Yamaha SR-B20A Soundbar (NEC IR)",
+      "file": "audio/Yamaha_SR-B20A.ir"
+    },
+    {
+      "id": "flipper_audio_onkyo_1",
+      "brand": "Onkyo AV Receiver",
+      "brandGroup": "Onkyo",
+      "category": "AUDIO",
+      "description": "Onkyo AV Receiver (NECext IR)",
+      "file": "audio/Onkyo.ir"
+    },
+    {
+      "id": "flipper_audio_onkyo_2",
+      "brand": "Onkyo RC-627S",
+      "brandGroup": "Onkyo",
+      "category": "AUDIO",
+      "description": "Onkyo RC-627S Receiver (NECext IR)",
+      "file": "audio/Onkyo_RC627S.ir"
+    },
+    {
+      "id": "flipper_audio_marantz_1",
+      "brand": "Marantz RC042SR",
+      "brandGroup": "Marantz",
+      "category": "AUDIO",
+      "description": "Marantz RC042SR Receiver (RC5/RC5X/Raw IR)",
+      "file": "audio/Marantz_RC042SR.ir"
+    },
+    {
+      "id": "flipper_audio_pioneer_1",
+      "brand": "Pioneer XXD3089 AVR",
+      "brandGroup": "Pioneer",
+      "category": "AUDIO",
+      "description": "Pioneer XXD3089 AV Receiver (Pioneer 40kHz IR)",
+      "file": "audio/Pioneer_XXD3089.ir"
+    },
+    {
+      "id": "flipper_audio_edifier_1",
+      "brand": "Edifier R1700BT",
+      "brandGroup": "Edifier",
+      "category": "AUDIO",
+      "description": "Edifier R1700BT Bookshelf Speakers (NECext IR)",
+      "file": "audio/Edifier_r1700bt.ir"
+    },
+    {
+      "id": "flipper_audio_edifier_2",
+      "brand": "Edifier R2000DB",
+      "brandGroup": "Edifier",
+      "category": "AUDIO",
+      "description": "Edifier R2000DB Studio Speakers (NECext IR)",
+      "file": "audio/Edifier_r2000db.ir"
+    },
+    {
+      "id": "flipper_audio_polk_1",
+      "brand": "Polk Audio Soundbar",
+      "brandGroup": "Polk Audio",
+      "category": "AUDIO",
+      "description": "Polk Audio RE9641 Soundbar (NECext IR)",
+      "file": "audio/POLK_RE9641_1.ir"
+    },
+    {
+      "id": "flipper_audio_polk_2",
+      "brand": "Polk Signa S4",
+      "brandGroup": "Polk Audio",
+      "category": "AUDIO",
+      "description": "Polk Signa S4 Soundbar (NECext IR)",
+      "file": "audio/Polk_Signa_S4.ir"
+    },
+    {
+      "id": "flipper_audio_vizio_1",
+      "brand": "Vizio SB362An-F6",
+      "brandGroup": "Vizio",
+      "category": "AUDIO",
+      "description": "Vizio SB362An-F6 Soundbar (NEC IR)",
+      "file": "audio/Vizio_SB362An-F6.ir"
+    },
+    {
+      "id": "flipper_audio_vizio_2",
+      "brand": "Vizio V51-H6 5.1",
+      "brandGroup": "Vizio",
+      "category": "AUDIO",
+      "description": "Vizio V51-H6 5.1 Soundbar (NEC IR)",
+      "file": "audio/Vizio_V51-H6.ir"
+    },
+    {
+      "id": "flipper_audio_jbl_1",
+      "brand": "JBL 5.1 Soundbar (Flipper)",
+      "brandGroup": "JBL",
+      "category": "AUDIO",
+      "description": "JBL 5.1 Soundbar (NECext IR)",
+      "file": "audio/JBL_5_1_Soundbar.ir"
+    },
+    {
+      "id": "flipper_audio_bose_1",
+      "brand": "Bose Solo 5 (Flipper)",
+      "brandGroup": "Bose",
+      "category": "AUDIO",
+      "description": "Bose Solo 5 TV Soundbar (NECext IR)",
+      "file": "audio/Bose_Solo_5.ir"
+    },
+    {
+      "id": "flipper_stb_xfinity_1",
+      "brand": "Xfinity XR15",
+      "brandGroup": "Xfinity",
+      "category": "SET_TOP_BOX",
+      "description": "Xfinity XR15 Set-Top Box (Raw IR)",
+      "file": "set_top_box/Xfinity_XR15-3.ir"
+    },
+    {
+      "id": "flipper_stb_mag_1",
+      "brand": "MAG IPTV Box",
+      "brandGroup": "MAG",
+      "category": "SET_TOP_BOX",
+      "description": "MAG Linux IPTV Set-Top Box (NEC IR)",
+      "file": "set_top_box/Mag_TVbox_Remote.ir"
+    },
+    {
+      "id": "flipper_stb_lenson_1",
+      "brand": "Lenson LD2500",
+      "brandGroup": "Lenson",
+      "category": "SET_TOP_BOX",
+      "description": "Lenson LD2500 Digital Receiver (NEC IR)",
+      "file": "set_top_box/Lenson_LD2500.ir"
+    },
+    {
+      "id": "flipper_stb_eurolan_1",
+      "brand": "Eurolan TH100",
+      "brandGroup": "Eurolan",
+      "category": "SET_TOP_BOX",
+      "description": "Eurolan TH100 Set-Top Box (NEC IR)",
+      "file": "set_top_box/Eurolan_TH100.ir"
+    },
+    {
+      "id": "flipper_stb_hauppauge_1",
+      "brand": "Hauppauge R-005",
+      "brandGroup": "Hauppauge",
+      "category": "SET_TOP_BOX",
+      "description": "Hauppauge R-005 TV Tuner / STB (RC5 IR)",
+      "file": "set_top_box/Hauppauge_R-005.ir"
+    }
+  ]
+}

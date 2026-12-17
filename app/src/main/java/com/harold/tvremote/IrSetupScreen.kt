@@ -461,7 +461,9 @@ private fun TestTemplateStepView(
                                     IrAction.OK,
                                     IrAction.VOL_UP,
                                     IrAction.AC_TEMP_UP,
-                                    IrAction.FAN_SPEED -> Accent
+                                    IrAction.FAN_SPEED,
+                                    IrAction.PLAY,
+                                    IrAction.BRIGHTNESS_UP -> Accent
                                     else -> KeyBase
                                 }
                                 Key3D(
@@ -684,6 +686,109 @@ private fun Appliance3DIcon(
                     size = Size(w * 0.28f, h * 0.22f),
                     style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
                 )
+            }
+            ApplianceCategory.PROJECTOR -> {
+                // 3D Projector body
+                drawRoundRect(
+                    color = shadowTint,
+                    topLeft = Offset(w * 0.12f, h * 0.38f),
+                    size = Size(w * 0.66f, h * 0.32f),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                )
+                drawRoundRect(
+                    color = fillTint,
+                    topLeft = Offset(w * 0.08f, h * 0.34f),
+                    size = Size(w * 0.66f, h * 0.32f),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.08f, h * 0.34f),
+                    size = Size(w * 0.66f, h * 0.32f),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                    style = stroke
+                )
+                // Lens on right side of chassis
+                val lensCenter = Offset(w * 0.54f, h * 0.50f)
+                drawCircle(color = fillTint, radius = 7.dp.toPx(), center = lensCenter)
+                drawCircle(color = tint, radius = 7.dp.toPx(), center = lensCenter, style = stroke)
+                drawCircle(color = accent, radius = 2.8.dp.toPx(), center = lensCenter)
+                // Projection light rays
+                drawLine(accent, Offset(w * 0.78f, h * 0.44f), Offset(w * 0.92f, h * 0.32f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(w * 0.78f, h * 0.50f), Offset(w * 0.94f, h * 0.50f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(accent, Offset(w * 0.78f, h * 0.56f), Offset(w * 0.92f, h * 0.68f), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+            ApplianceCategory.STREAMING -> {
+                // Streaming box / hub
+                drawRoundRect(
+                    color = shadowTint,
+                    topLeft = Offset(w * 0.22f, h * 0.26f),
+                    size = Size(w * 0.60f, h * 0.54f),
+                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                )
+                drawRoundRect(
+                    color = fillTint,
+                    topLeft = Offset(w * 0.18f, h * 0.22f),
+                    size = Size(w * 0.60f, h * 0.54f),
+                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.18f, h * 0.22f),
+                    size = Size(w * 0.60f, h * 0.54f),
+                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                    style = stroke
+                )
+                // Play triangle inside
+                val play = Path().apply {
+                    moveTo(w * 0.42f, h * 0.38f)
+                    lineTo(w * 0.60f, h * 0.49f)
+                    lineTo(w * 0.42f, h * 0.60f)
+                    close()
+                }
+                drawPath(play, color = accent)
+                drawPath(play, color = tint, style = Stroke(width = 1.8.dp.toPx(), join = StrokeJoin.Round))
+            }
+            ApplianceCategory.DVD_BLURAY -> {
+                // Optical disc
+                val center = Offset(w * 0.50f, h * 0.42f)
+                val radius = w * 0.26f
+                drawCircle(color = shadowTint, radius = radius, center = Offset(center.x + 2.dp.toPx(), center.y + 2.dp.toPx()))
+                drawCircle(color = fillTint, radius = radius, center = center)
+                drawCircle(color = tint, radius = radius, center = center, style = stroke)
+                drawCircle(color = accent, radius = radius * 0.26f, center = center, style = stroke)
+                // Slim disc tray below
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.14f, h * 0.74f),
+                    size = Size(w * 0.72f, h * 0.12f),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                    style = stroke
+                )
+            }
+            ApplianceCategory.LED_LIGHTING -> {
+                // LED bulb dome + rays + screw base
+                val center = Offset(w * 0.50f, h * 0.44f)
+                val radius = w * 0.22f
+                drawCircle(color = shadowTint, radius = radius, center = Offset(center.x + 2.dp.toPx(), center.y + 2.dp.toPx()))
+                drawCircle(color = fillTint, radius = radius, center = center)
+                drawCircle(color = tint, radius = radius, center = center, style = stroke)
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.38f, h * 0.67f),
+                    size = Size(w * 0.24f, h * 0.14f),
+                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                    style = stroke
+                )
+                // Glow rays
+                for (deg in listOf(-135.0, -90.0, -45.0)) {
+                    val rad = Math.toRadians(deg)
+                    val sx = (center.x + cos(rad) * (radius + 4.dp.toPx())).toFloat()
+                    val sy = (center.y + sin(rad) * (radius + 4.dp.toPx())).toFloat()
+                    val ex = (center.x + cos(rad) * (radius + 10.dp.toPx())).toFloat()
+                    val ey = (center.y + sin(rad) * (radius + 10.dp.toPx())).toFloat()
+                    drawLine(accent, Offset(sx, sy), Offset(ex, ey), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                }
             }
         }
     }

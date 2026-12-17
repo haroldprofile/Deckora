@@ -213,13 +213,18 @@ class IrDatabaseAndControllerTest {
                     val (maxAddr, maxCmd) = when (spec.encoding) {
                         IrEncoding.NEC -> 0xFF to 0xFF
                         IrEncoding.NEC_EXT -> 0xFFFF to 0xFF
+                        IrEncoding.NEC_EXT16 -> 0xFFFF to 0xFFFF
+                        IrEncoding.NEC42 -> 0x1FFF to 0xFF
+                        IrEncoding.NEC42_EXT -> 0x3FFFFFF to 0xFFFF
                         IrEncoding.SAMSUNG32 -> 0xFF to 0xFF
                         IrEncoding.SONY_SIRC_12 -> 0x1F to 0x7F
                         IrEncoding.SONY_SIRC_15 -> 0xFF to 0x7F
                         IrEncoding.SONY_SIRC_20 -> 0x1FFF to 0x7F
                         IrEncoding.RC5 -> 0x1F to 0x3F
+                        IrEncoding.RC5X -> 0x1F to 0x7F
                         IrEncoding.RC6 -> 0xFF to 0xFF
                         IrEncoding.KASEIKYO -> 0xFFFF to 0xFF
+                        IrEncoding.PIONEER -> 0xFF to 0xFF
                         IrEncoding.RCA_56 -> 0x0F to 0xFF
                         IrEncoding.RCA_38 -> 0x0F to 0xFF
                     }

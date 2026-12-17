@@ -25,6 +25,10 @@ fun IrAppliancePanel(vm: RemoteViewModel) {
         ApplianceCategory.FAN -> FanIrPanel(vm)
         ApplianceCategory.AUDIO -> AudioIrPanel(vm)
         ApplianceCategory.SET_TOP_BOX -> SetTopBoxIrPanel(vm)
+        ApplianceCategory.PROJECTOR -> ProjectorIrPanel(vm)
+        ApplianceCategory.STREAMING -> StreamingIrPanel(vm)
+        ApplianceCategory.DVD_BLURAY -> DvdBlurayIrPanel(vm)
+        ApplianceCategory.LED_LIGHTING -> LedLightingIrPanel(vm)
         ApplianceCategory.TV -> Unit
     }
 }
@@ -255,6 +259,151 @@ private fun SetTopBoxIrPanel(vm: RemoteViewModel) {
                     vm.sendIrAction(IrAction.CH_DOWN)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ProjectorIrPanel(vm: RemoteViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Key3D("Power", Modifier.weight(1f), base = Danger) { vm.sendIrAction(IrAction.POWER) }
+            Key3D("Source", Modifier.weight(1f), base = Accent) { vm.sendIrAction(IrAction.SOURCE) }
+            Key3D("Menu", Modifier.weight(1f)) { vm.sendIrAction(IrAction.MENU) }
+        }
+
+        IrDPadCard(vm)
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Key3D("Back", Modifier.weight(1f)) { vm.sendIrAction(IrAction.BACK) }
+            Key3D("Vol −", Modifier.weight(1f)) { vm.sendIrAction(IrAction.VOL_DOWN) }
+            Key3D("Vol +", Modifier.weight(1f)) { vm.sendIrAction(IrAction.VOL_UP) }
+            Key3D("Mute", Modifier.weight(1f)) { vm.sendIrAction(IrAction.MUTE) }
+        }
+    }
+}
+
+@Composable
+private fun StreamingIrPanel(vm: RemoteViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Key3D("Power", Modifier.weight(1f), base = Danger) { vm.sendIrAction(IrAction.POWER) }
+            Key3D("Home", Modifier.weight(1f), base = Accent) { vm.sendIrAction(IrAction.HOME) }
+            Key3D("Back", Modifier.weight(1f)) { vm.sendIrAction(IrAction.BACK) }
+        }
+
+        IrDPadCard(vm)
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Key3D("<<", Modifier.weight(1f), faceHeight = 46.dp) { vm.sendIrAction(IrAction.REWIND) }
+            Key3D("Play", Modifier.weight(1f), faceHeight = 46.dp, fontSize = 14.sp) { vm.sendIrAction(IrAction.PLAY) }
+            Key3D("Pause", Modifier.weight(1f), faceHeight = 46.dp, fontSize = 14.sp) { vm.sendIrAction(IrAction.PAUSE) }
+            Key3D(">>", Modifier.weight(1f), faceHeight = 46.dp) { vm.sendIrAction(IrAction.FAST_FORWARD) }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Key3D("Vol −", Modifier.weight(1f)) { vm.sendIrAction(IrAction.VOL_DOWN) }
+            Key3D("Mute", Modifier.weight(1f)) { vm.sendIrAction(IrAction.MUTE) }
+            Key3D("Vol +", Modifier.weight(1f)) { vm.sendIrAction(IrAction.VOL_UP) }
+        }
+    }
+}
+
+@Composable
+private fun DvdBlurayIrPanel(vm: RemoteViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Key3D("Power", Modifier.weight(1f), base = Danger) { vm.sendIrAction(IrAction.POWER) }
+            Key3D("Eject", Modifier.weight(1f)) { vm.sendIrAction(IrAction.EJECT) }
+            Key3D("Menu", Modifier.weight(1f)) { vm.sendIrAction(IrAction.MENU) }
+        }
+
+        Card3D(
+            cornerRadius = 24.dp,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Key3D("Play", Modifier.weight(1f), base = Accent) { vm.sendIrAction(IrAction.PLAY) }
+                Key3D("Pause", Modifier.weight(1f)) { vm.sendIrAction(IrAction.PAUSE) }
+                Key3D("Stop", Modifier.weight(1f), base = Danger) { vm.sendIrAction(IrAction.STOP) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Key3D("|<", Modifier.weight(1f), faceHeight = 46.dp) { vm.sendIrAction(IrAction.PREV) }
+                Key3D("<<", Modifier.weight(1f), faceHeight = 46.dp) { vm.sendIrAction(IrAction.REWIND) }
+                Key3D(">>", Modifier.weight(1f), faceHeight = 46.dp) { vm.sendIrAction(IrAction.FAST_FORWARD) }
+                Key3D(">|", Modifier.weight(1f), faceHeight = 46.dp) { vm.sendIrAction(IrAction.NEXT) }
+            }
+        }
+
+        IrDPadCard(vm)
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Key3D("Back", Modifier.weight(1f)) { vm.sendIrAction(IrAction.BACK) }
+            Key3D("Home", Modifier.weight(1f)) { vm.sendIrAction(IrAction.HOME) }
+            Key3D("Info", Modifier.weight(1f)) { vm.sendIrAction(IrAction.INFO) }
+        }
+    }
+}
+
+@Composable
+private fun LedLightingIrPanel(vm: RemoteViewModel) {
+    Card3D(
+        cornerRadius = 24.dp,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Key3D("Power", Modifier.weight(1f), base = Danger) { vm.sendIrAction(IrAction.POWER) }
+            Key3D("Mode", Modifier.weight(1f), base = Accent) { vm.sendIrAction(IrAction.LED_MODE) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Key3D("Bright −", Modifier.weight(1f)) { vm.sendIrAction(IrAction.BRIGHTNESS_DOWN) }
+            Key3D("Bright +", Modifier.weight(1f), base = Accent) { vm.sendIrAction(IrAction.BRIGHTNESS_UP) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Key3D("Red", Modifier.weight(1f), base = Danger) { vm.sendIrAction(IrAction.LED_RED) }
+            Key3D("Green", Modifier.weight(1f), base = Good) { vm.sendIrAction(IrAction.LED_GREEN) }
+            Key3D("Blue", Modifier.weight(1f), base = Accent) { vm.sendIrAction(IrAction.LED_BLUE) }
+            Key3D("White", Modifier.weight(1f)) { vm.sendIrAction(IrAction.LED_WHITE) }
+        }
+    }
+}
+
+@Composable
+private fun IrDPadCard(vm: RemoteViewModel) {
+    Card3D(
+        cornerRadius = 32.dp,
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Spacer(modifier = Modifier.weight(1f))
+            Key3D("▲", Modifier.weight(1f), faceHeight = 62.dp, fontSize = 22.sp) {
+                vm.sendIrAction(IrAction.UP)
+            }
+            Spacer(modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Key3D("◀", Modifier.weight(1f), faceHeight = 62.dp, fontSize = 22.sp) {
+                vm.sendIrAction(IrAction.LEFT)
+            }
+            Key3D(
+                "OK",
+                Modifier.weight(1f),
+                base = Accent,
+                faceHeight = 62.dp,
+                shape = RoundedCornerShape(31.dp),
+                fontSize = 20.sp
+            ) { vm.sendIrAction(IrAction.OK) }
+            Key3D("▶", Modifier.weight(1f), faceHeight = 62.dp, fontSize = 22.sp) {
+                vm.sendIrAction(IrAction.RIGHT)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Spacer(modifier = Modifier.weight(1f))
+            Key3D("▼", Modifier.weight(1f), faceHeight = 62.dp, fontSize = 22.sp) {
+                vm.sendIrAction(IrAction.DOWN)
+            }
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }

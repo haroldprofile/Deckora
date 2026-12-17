@@ -3,14 +3,17 @@ package com.harold.tvremote
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
-import java.io.InputStream
 
 enum class ApplianceCategory(val label: String) {
     TV("TV"),
     AIR_CONDITIONER("Air conditioner"),
     FAN("Electric fan"),
     AUDIO("Audio / Soundbar"),
-    SET_TOP_BOX("Set-top box")
+    SET_TOP_BOX("Set-top box"),
+    PROJECTOR("Projector"),
+    STREAMING("Streaming / Media"),
+    DVD_BLURAY("DVD / Blu-Ray"),
+    LED_LIGHTING("LED / Lighting")
 }
 
 enum class IrAction(val label: String) {
@@ -31,6 +34,10 @@ enum class IrAction(val label: String) {
     CH_DOWN("Ch -"),
     PLAY("Play"),
     PAUSE("Pause"),
+    STOP("Stop"),
+    PREV("Prev"),
+    NEXT("Next"),
+    EJECT("Eject"),
     REWIND("Rewind"),
     FAST_FORWARD("Fast forward"),
     DIGIT_0("0"),
@@ -59,7 +66,16 @@ enum class IrAction(val label: String) {
     FAN_SPEED("Speed"),
     FAN_OSCILLATE("Oscillate"),
     FAN_MODE("Mode"),
-    FAN_TIMER("Timer")
+    FAN_TIMER("Timer"),
+
+    // LED / Lighting
+    BRIGHTNESS_UP("Bright +"),
+    BRIGHTNESS_DOWN("Bright -"),
+    LED_RED("Red"),
+    LED_GREEN("Green"),
+    LED_BLUE("Blue"),
+    LED_WHITE("White"),
+    LED_MODE("Mode")
 }
 
 data class IrProfile(
@@ -82,6 +98,8 @@ data class IrProfile(
 object IrDatabase {
 
     private const val ASSET_FILE_NAME = "ir_database.json"
+    private const val FLIPPER_IRDB_DIR = "flipper_irdb"
+    private const val FLIPPER_CATALOG_FILE = "flipper_irdb/catalog.json"
     private const val SUPPORTED_SCHEMA_VERSION = 1
 
     internal class LoadedDatabase(
@@ -100,22 +118,40 @@ object IrDatabase {
     private var loadedDb: LoadedDatabase? = null
 
     /**
-     * Thread-safe, idempotent initialization from Android `assets/ir_database.json`.
+     * Thread-safe, idempotent initialization from Android `assets/ir_database.json`
+     * and `assets/flipper_irdb/catalog.json`.
      * Must be called before resolving profiles in production Android entry points.
      */
     fun init(context: Context) {
         if (initializedFromAssets) return
         synchronized(lock) {
             if (initializedFromAssets) return
-            val parsed = try {
+            val legacyEntries = try {
                 context.assets.open(ASSET_FILE_NAME).use { stream ->
-                    parseStream(stream)
+                    parseJsonEntries(stream.bufferedReader(Charsets.UTF_8).use { it.readText() })
                 }
             } catch (_: Exception) {
                 null
             }
-            if (parsed != null && parsed.profiles.isNotEmpty()) {
-                loadedDb = parsed
+            val flipperEntries = try {
+                context.assets.open(FLIPPER_CATALOG_FILE).use { stream ->
+                    val catalogRaw = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    parseFlipperCatalog(catalogRaw) { relPath ->
+                        try {
+                            context.assets.open("$FLIPPER_IRDB_DIR/$relPath").use { irStream ->
+                                irStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                            }
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val combined = mergeEntries(legacyEntries.orEmpty(), flipperEntries)
+            if (combined.isNotEmpty()) {
+                loadedDb = buildLoadedDatabase(combined)
                 initializedFromAssets = true
             }
         }
@@ -137,6 +173,13 @@ object IrDatabase {
     }
 
     private fun tryLoadFromClasspathOrDisk(): LoadedDatabase? {
+        val legacyEntries = loadLegacyEntriesFromClasspathOrDisk() ?: return null
+        val flipperEntries = loadFlipperEntriesFromClasspathOrDisk()
+        val combined = mergeEntries(legacyEntries, flipperEntries)
+        return if (combined.isNotEmpty()) buildLoadedDatabase(combined) else null
+    }
+
+    private fun loadLegacyEntriesFromClasspathOrDisk(): List<Pair<IrProfile, String>>? {
         val resourcePaths = listOf(
             ASSET_FILE_NAME,
             "assets/$ASSET_FILE_NAME"
@@ -147,8 +190,8 @@ object IrDatabase {
                     ?: IrDatabase::class.java.getResourceAsStream("/$path")
                 if (stream != null) {
                     stream.use { s ->
-                        val parsed = parseStream(s)
-                        if (parsed.profiles.isNotEmpty()) return parsed
+                        val entries = parseJsonEntries(s.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                        if (entries.isNotEmpty()) return entries
                     }
                 }
             } catch (_: Exception) {
@@ -164,8 +207,8 @@ object IrDatabase {
             try {
                 if (file.isFile && file.canRead()) {
                     file.inputStream().use { s ->
-                        val parsed = parseStream(s)
-                        if (parsed.profiles.isNotEmpty()) return parsed
+                        val entries = parseJsonEntries(s.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                        if (entries.isNotEmpty()) return entries
                     }
                 }
             } catch (_: Exception) {
@@ -174,12 +217,106 @@ object IrDatabase {
         return null
     }
 
-    private fun parseStream(stream: InputStream): LoadedDatabase {
-        val raw = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        return parseJson(raw)
+    private fun loadFlipperEntriesFromClasspathOrDisk(): List<Pair<IrProfile, String>> {
+        val resourcePrefixes = listOf(FLIPPER_IRDB_DIR, "assets/$FLIPPER_IRDB_DIR")
+        for (prefix in resourcePrefixes) {
+            try {
+                val stream = IrDatabase::class.java.classLoader?.getResourceAsStream("$prefix/catalog.json")
+                    ?: IrDatabase::class.java.getResourceAsStream("/$prefix/catalog.json")
+                if (stream != null) {
+                    val catalogRaw = stream.use { s -> s.bufferedReader(Charsets.UTF_8).use { it.readText() } }
+                    val entries = parseFlipperCatalog(catalogRaw) { relPath ->
+                        val irStream = IrDatabase::class.java.classLoader?.getResourceAsStream("$prefix/$relPath")
+                            ?: IrDatabase::class.java.getResourceAsStream("/$prefix/$relPath")
+                        irStream?.use { s -> s.bufferedReader(Charsets.UTF_8).use { it.readText() } }
+                    }
+                    if (entries.isNotEmpty()) return entries
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        val diskDirs = listOf(
+            File("app/src/main/assets/$FLIPPER_IRDB_DIR"),
+            File("src/main/assets/$FLIPPER_IRDB_DIR"),
+            File("../app/src/main/assets/$FLIPPER_IRDB_DIR")
+        )
+        for (dir in diskDirs) {
+            val catalogFile = File(dir, "catalog.json")
+            try {
+                if (catalogFile.isFile && catalogFile.canRead()) {
+                    val catalogRaw = catalogFile.readText(Charsets.UTF_8)
+                    val entries = parseFlipperCatalog(catalogRaw) { relPath ->
+                        val irFile = File(dir, relPath)
+                        if (irFile.isFile && irFile.canRead()) irFile.readText(Charsets.UTF_8) else null
+                    }
+                    if (entries.isNotEmpty()) return entries
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return emptyList()
     }
 
-    internal fun parseJson(raw: String): LoadedDatabase {
+    internal fun parseFlipperCatalog(
+        catalogRaw: String,
+        readRelativeFile: (String) -> String?
+    ): List<Pair<IrProfile, String>> {
+        val root = JSONObject(catalogRaw)
+        val schemaVersion = root.optInt("schemaVersion", -1)
+        require(schemaVersion == SUPPORTED_SCHEMA_VERSION) {
+            "Unsupported flipper_irdb catalog schemaVersion: $schemaVersion"
+        }
+        val arr = root.getJSONArray("entries")
+        val result = ArrayList<Pair<IrProfile, String>>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            val id = obj.getString("id")
+            val brand = obj.getString("brand")
+            val brandGroup = obj.optString("brandGroup", "").trim().ifEmpty { brandGroupName(brand) }
+            val category = ApplianceCategory.valueOf(obj.getString("category"))
+            val description = obj.getString("description")
+            val fileRel = obj.getString("file")
+            val irText = readRelativeFile(fileRel) ?: continue
+            val parsedSignals = FlipperIrParser.parse(irText).getOrNull() ?: continue
+            val profile = FlipperIrParser.toIrProfile(
+                id = id,
+                brand = brand,
+                category = category,
+                description = description,
+                signals = parsedSignals
+            )
+            if (profile.actions.isNotEmpty()) {
+                result.add(profile to brandGroup)
+            }
+        }
+        return result
+    }
+
+    private fun mergeEntries(
+        legacy: List<Pair<IrProfile, String>>,
+        extra: List<Pair<IrProfile, String>>
+    ): List<Pair<IrProfile, String>> {
+        if (extra.isEmpty()) return legacy
+        val out = ArrayList<Pair<IrProfile, String>>(legacy.size + extra.size)
+        val seenIds = HashSet<String>((legacy.size + extra.size) * 2)
+        for (pair in legacy) {
+            if (seenIds.add(pair.first.id)) {
+                out.add(pair)
+            }
+        }
+        for (pair in extra) {
+            if (seenIds.add(pair.first.id)) {
+                out.add(pair)
+            }
+        }
+        return out
+    }
+
+    internal fun parseJson(raw: String): LoadedDatabase =
+        buildLoadedDatabase(parseJsonEntries(raw))
+
+    private fun parseJsonEntries(raw: String): List<Pair<IrProfile, String>> {
         val root = JSONObject(raw)
         val schemaVersion = root.optInt("schemaVersion", -1)
         require(schemaVersion == SUPPORTED_SCHEMA_VERSION) {
@@ -265,7 +402,7 @@ object IrDatabase {
                 ) to brandGroup
             )
         }
-        return buildLoadedDatabase(entries)
+        return entries
     }
 
     private fun buildLoadedDatabase(entries: List<Pair<IrProfile, String>>): LoadedDatabase {
@@ -372,9 +509,71 @@ object IrDatabase {
                 IrAction.CH_UP to nec(0x1C, 0x05),
                 IrAction.CH_DOWN to nec(0x1C, 0x06),
                 IrAction.OK to nec(0x1C, 0x0E),
-                IrAction.BACK to nec(0x1C, 0x0F)
+                IrAction.BACK to nec(0x1C, 0x0F),
+                IrAction.HOME to nec(0x1C, 0x10)
             )
-        ) to "Cignal TV"
+        ) to "Cignal TV",
+        IrProfile(
+            id = "proj_epson_fallback",
+            brand = "Epson",
+            category = ApplianceCategory.PROJECTOR,
+            description = "Epson Projector (NEC IR fallback)",
+            actions = mapOf(
+                IrAction.POWER to nec(0x83, 0x90),
+                IrAction.SOURCE to nec(0x83, 0x91),
+                IrAction.UP to nec(0x83, 0x92),
+                IrAction.DOWN to nec(0x83, 0x93),
+                IrAction.LEFT to nec(0x83, 0x94),
+                IrAction.RIGHT to nec(0x83, 0x95),
+                IrAction.OK to nec(0x83, 0x96),
+                IrAction.MENU to nec(0x83, 0x97)
+            )
+        ) to "Epson",
+        IrProfile(
+            id = "stream_roku_fallback",
+            brand = "Roku",
+            category = ApplianceCategory.STREAMING,
+            description = "Roku Streaming Player (NEC IR fallback)",
+            actions = mapOf(
+                IrAction.POWER to nec(0xC7, 0x17),
+                IrAction.HOME to nec(0xC7, 0x03),
+                IrAction.OK to nec(0xC7, 0x2A),
+                IrAction.BACK to nec(0xC7, 0x66),
+                IrAction.UP to nec(0xC7, 0x19),
+                IrAction.DOWN to nec(0xC7, 0x33),
+                IrAction.LEFT to nec(0xC7, 0x1E),
+                IrAction.RIGHT to nec(0xC7, 0x2D)
+            )
+        ) to "Roku",
+        IrProfile(
+            id = "dvd_sony_fallback",
+            brand = "Sony Blu-ray",
+            category = ApplianceCategory.DVD_BLURAY,
+            description = "Sony Blu-ray / DVD Player (SIRC20 IR fallback)",
+            actions = mapOf(
+                IrAction.POWER to IrFrameSpec.Standard(IrEncoding.SONY_SIRC_20, 0x0E2A, 0x15),
+                IrAction.PLAY to IrFrameSpec.Standard(IrEncoding.SONY_SIRC_20, 0x0E2A, 0x32),
+                IrAction.PAUSE to IrFrameSpec.Standard(IrEncoding.SONY_SIRC_20, 0x0E2A, 0x39),
+                IrAction.STOP to IrFrameSpec.Standard(IrEncoding.SONY_SIRC_20, 0x0E2A, 0x38),
+                IrAction.EJECT to IrFrameSpec.Standard(IrEncoding.SONY_SIRC_20, 0x0E2A, 0x16)
+            )
+        ) to "Sony",
+        IrProfile(
+            id = "led_generic_fallback",
+            brand = "Generic RGB",
+            category = ApplianceCategory.LED_LIGHTING,
+            description = "Generic RGB LED Strip (NEC IR fallback)",
+            actions = mapOf(
+                IrAction.POWER to nec(0x00, 0x40),
+                IrAction.BRIGHTNESS_UP to nec(0x00, 0x5C),
+                IrAction.BRIGHTNESS_DOWN to nec(0x00, 0x5D),
+                IrAction.LED_MODE to nec(0x00, 0x0B),
+                IrAction.LED_RED to nec(0x00, 0x58),
+                IrAction.LED_GREEN to nec(0x00, 0x59),
+                IrAction.LED_BLUE to nec(0x00, 0x45),
+                IrAction.LED_WHITE to nec(0x00, 0x44)
+            )
+        ) to "Generic RGB"
     )
 
     fun profilesFor(category: ApplianceCategory): List<IrProfile> =

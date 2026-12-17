@@ -16,13 +16,18 @@ data class IrSignal(val frequencyHz: Int, val pattern: IntArray) {
 enum class IrEncoding {
     NEC,
     NEC_EXT,
+    NEC_EXT16,
+    NEC42,
+    NEC42_EXT,
     SAMSUNG32,
     SONY_SIRC_12,
     SONY_SIRC_15,
     SONY_SIRC_20,
     RC5,
+    RC5X,
     RC6,
     KASEIKYO,
+    PIONEER,
     RCA_56,
     RCA_38
 }
@@ -98,6 +103,23 @@ object IrProtocol {
                 extended = true,
                 repeats = spec.repeats
             )
+            IrEncoding.NEC_EXT16 -> encodeNecExt16(
+                address = spec.address,
+                command = spec.command,
+                repeats = spec.repeats
+            )
+            IrEncoding.NEC42 -> encodeNec42(
+                address = spec.address,
+                command = spec.command,
+                extended = false,
+                repeats = spec.repeats
+            )
+            IrEncoding.NEC42_EXT -> encodeNec42(
+                address = spec.address,
+                command = spec.command,
+                extended = true,
+                repeats = spec.repeats
+            )
             IrEncoding.SAMSUNG32 -> encodeSamsung32(
                 address = spec.address,
                 command = spec.command,
@@ -127,6 +149,12 @@ object IrProtocol {
                 toggle = toggle,
                 repeats = spec.repeats
             )
+            IrEncoding.RC5X -> encodeRc5x(
+                address = spec.address,
+                command = spec.command,
+                toggle = toggle,
+                repeats = spec.repeats
+            )
             IrEncoding.RC6 -> encodeRc6(
                 address = spec.address,
                 command = spec.command,
@@ -134,6 +162,11 @@ object IrProtocol {
                 repeats = spec.repeats
             )
             IrEncoding.KASEIKYO -> encodeKaseikyo(
+                address = spec.address,
+                command = spec.command,
+                repeats = spec.repeats
+            )
+            IrEncoding.PIONEER -> encodePioneer(
                 address = spec.address,
                 command = spec.command,
                 repeats = spec.repeats
@@ -230,6 +263,41 @@ object IrProtocol {
         return IrSignal(FREQ_38_KHZ, repeatWithGap(frame, repeats, gapUs = 40_000, endsWithSpace = false))
     }
 
+    private fun encodeNecExt16(address: Int, command: Int, repeats: Int): IrSignal {
+        val b0 = address and 0xFF
+        val b1 = (address ushr 8) and 0xFF
+        val b2 = command and 0xFF
+        val b3 = (command ushr 8) and 0xFF
+        val frame = buildList {
+            add(9000)
+            add(4500)
+            appendLsbByte(b0, mark = 562, zeroSpace = 562, oneSpace = 1687)
+            appendLsbByte(b1, mark = 562, zeroSpace = 562, oneSpace = 1687)
+            appendLsbByte(b2, mark = 562, zeroSpace = 562, oneSpace = 1687)
+            appendLsbByte(b3, mark = 562, zeroSpace = 562, oneSpace = 1687)
+            add(562) // stop mark
+        }
+        return IrSignal(FREQ_38_KHZ, repeatWithGap(frame, repeats, gapUs = 40_000, endsWithSpace = false))
+    }
+
+    private fun encodeNec42(address: Int, command: Int, extended: Boolean, repeats: Int): IrSignal {
+        val frame = buildList {
+            add(9000)
+            add(4500)
+            if (extended) {
+                appendLsbValue(address and 0x3FFFFFF, count = 26, mark = 562, zeroSpace = 562, oneSpace = 1687)
+                appendLsbValue(command and 0xFFFF, count = 16, mark = 562, zeroSpace = 562, oneSpace = 1687)
+            } else {
+                appendLsbValue(address and 0x1FFF, count = 13, mark = 562, zeroSpace = 562, oneSpace = 1687)
+                appendLsbValue(address.inv() and 0x1FFF, count = 13, mark = 562, zeroSpace = 562, oneSpace = 1687)
+                appendLsbByte(command and 0xFF, mark = 562, zeroSpace = 562, oneSpace = 1687)
+                appendLsbByte(command.inv() and 0xFF, mark = 562, zeroSpace = 562, oneSpace = 1687)
+            }
+            add(562) // stop mark
+        }
+        return IrSignal(FREQ_38_KHZ, repeatWithGap(frame, repeats, gapUs = 40_000, endsWithSpace = false))
+    }
+
     private fun encodeSamsung32(address: Int, command: Int, repeats: Int): IrSignal {
         val addrByte = address and 0xFF
         val cmdByte = command and 0xFF
@@ -290,6 +358,36 @@ object IrProtocol {
         return IrSignal(FREQ_36_KHZ, repeatWithGap(frame, repeats, gapUs = gapUs, endsWithSpace = endsWithSpace))
     }
 
+    private fun encodeRc5x(address: Int, command: Int, toggle: Boolean, repeats: Int): IrSignal {
+        val half = 889
+        val segments = mutableListOf<Pair<Boolean, Int>>()
+        fun pushBit(bit: Int) {
+            if (bit == 1) {
+                segments.add(false to half) // space
+                segments.add(true to half)  // mark
+            } else {
+                segments.add(true to half)  // mark
+                segments.add(false to half) // space
+            }
+        }
+        // 14 bits MSB-first: start bit (1), inverted S2 (bit 6 of 7-bit command), toggle, 5-bit address, 6-bit command
+        val s2 = ((command ushr 6) and 1) xor 1
+        pushBit(1)
+        pushBit(s2)
+        pushBit(if (toggle) 1 else 0)
+        for (i in 4 downTo 0) pushBit((address ushr i) and 1)
+        for (i in 5 downTo 0) pushBit((command ushr i) and 1)
+
+        val coalesced = coalesceSegments(segments)
+        if (coalesced.isNotEmpty() && !coalesced.first().first) {
+            coalesced.removeAt(0)
+        }
+        val endsWithSpace = !coalesced.last().first
+        val frame = coalesced.map { it.second }
+        val gapUs = maxOf(20_000, 114_000 - frame.sum())
+        return IrSignal(FREQ_36_KHZ, repeatWithGap(frame, repeats, gapUs = gapUs, endsWithSpace = endsWithSpace))
+    }
+
     private fun encodeRc6(address: Int, command: Int, toggle: Boolean, repeats: Int): IrSignal {
         val half = 444
         val segments = mutableListOf<Pair<Boolean, Int>>()
@@ -341,6 +439,23 @@ object IrProtocol {
         return IrSignal(FREQ_37_KHZ, repeatWithGap(frame, repeats, gapUs = 74_000, endsWithSpace = false))
     }
 
+    private fun encodePioneer(address: Int, command: Int, repeats: Int): IrSignal {
+        val b0 = address and 0xFF
+        val b1 = address.inv() and 0xFF
+        val b2 = command and 0xFF
+        val b3 = command.inv() and 0xFF
+        val frame = buildList {
+            add(8500)
+            add(4250)
+            appendLsbByte(b0, mark = 530, zeroSpace = 530, oneSpace = 1600)
+            appendLsbByte(b1, mark = 530, zeroSpace = 530, oneSpace = 1600)
+            appendLsbByte(b2, mark = 530, zeroSpace = 530, oneSpace = 1600)
+            appendLsbByte(b3, mark = 530, zeroSpace = 530, oneSpace = 1600)
+            add(530) // stop mark
+        }
+        return IrSignal(FREQ_40_KHZ, repeatWithGap(frame, repeats, gapUs = 25_000, endsWithSpace = false))
+    }
+
     internal fun encodeRca(
         address: Int,
         command: Int,
@@ -377,7 +492,17 @@ object IrProtocol {
     }
 
     private fun MutableList<Int>.appendLsbByte(value: Int, mark: Int, zeroSpace: Int, oneSpace: Int) {
-        for (bit in 0..7) {
+        appendLsbValue(value, count = 8, mark = mark, zeroSpace = zeroSpace, oneSpace = oneSpace)
+    }
+
+    private fun MutableList<Int>.appendLsbValue(
+        value: Int,
+        count: Int,
+        mark: Int,
+        zeroSpace: Int,
+        oneSpace: Int
+    ) {
+        for (bit in 0 until count) {
             add(mark)
             add(if (((value ushr bit) and 1) == 1) oneSpace else zeroSpace)
         }
