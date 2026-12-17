@@ -1,93 +1,104 @@
 # TvRemote PC & Android Companion Tools
 
-TvRemote includes zero-config companion scripts for:
-1. **Wi-Fi & Wi-Fi Direct Keyboard / Mouse Input** (Phone → Windows, macOS, Linux, or another Android phone)
-2. **Wi-Fi PC Webcam & Wi-Fi PC Speaker** (Phone ↔ PC over LAN)
+TvRemote includes zero-account companion scripts (zero third-party `pip` packages required on Windows) for:
+1. **Quick QR Pairing & Multiplexed TCP + WebSocket Input Receiver** (`pc_input_receiver.py`, `pc_qr.py`)
+2. **Adaptive PC Media Remote, Cover Art, System Volume & Presentation Clicker** (`pc_media_helper.py`, `pc_spotlight.py`)
+3. **Zero-Account Cross-Network Rendezvous Relay** (`pc_relay_server.py`)
+4. **Wi-Fi PC Webcam & Wi-Fi PC Speaker** (`pc_webcam_bridge.py`, `pc_audio_sender.py`)
 
 ---
 
-## 1. Wi-Fi & Wi-Fi Direct Keyboard / Mouse Receiver (`pc_input_receiver.py`)
-
-Use your phone's Touchpad, Keyboard, and Joystick modes over **Wi-Fi** or **Wi-Fi Direct**—even when Bluetooth is unavailable.
+## 1. Quick QR Setup & PC Companion Receiver (`pc_input_receiver.py`)
 
 ### Windows (Zero Extra Dependencies)
-`pc_input_receiver.py` uses Windows' built-in `SendInput` API directly—no `pip install` needed.
+`pc_input_receiver.py` uses Python 3.13 stdlib + Windows built-in `SendInput`, WinRT SMTC, Core Audio, PowerPoint COM, and `ctypes`+`tkinter`—no `pip install` needed.
 1. Double-click:
    ```
    tools\Start-TvRemote-Input.bat
    ```
+   The launcher lets you pick:
+   - `[1]` **LAN + Terminal QR** (auto-starts in 8s)
+   - `[2]` **LAN + GUI QR Popup Window** (`--qr-gui`)
+   - `[3]` **Cross-Network Auto-Tunnel + GUI QR** (`--tunnel auto --qr-gui`)
+   - `[4]` **Rotate Pairing Token + GUI QR** (`--rotate-token --qr-gui`)
+
    Or run from PowerShell / Command Prompt:
    ```powershell
    python tools/pc_input_receiver.py
+   python tools/pc_input_receiver.py --qr-gui
+   python tools/pc_input_receiver.py --pin MySecretToken
+   python tools/pc_input_receiver.py --rotate-token
    ```
-   Optional PIN lock:
-   ```powershell
-   python tools/pc_input_receiver.py --pin 1234
-   ```
-2. If Windows Defender Firewall prompts, allow access on **Private networks** (TCP `50007` and UDP `50006`).
-3. On your phone, open **TvRemote → Settings** (or the **Devices** radar scanner), choose **Wi-Fi Input**, tap scan or enter your PC IP, and tap **Connect**.
+2. A per-install pairing token is stored locally in `~/.tvremote/receiver_config.json` (never printed or logged to disk).
+3. On your phone, open **TvRemote → Tools** (or **Devices**), tap **Scan PC QR**, and scan the terminal or popup QR code—pairing completes in under 1 minute with no accounts.
+4. If Windows Defender Firewall prompts, allow access on **Private networks** (TCP `50007` and UDP `50006`).
 
-### macOS
-1. Install Python 3 and `pynput`:
-   ```bash
-   pip3 install pynput
-   python3 tools/pc_input_receiver.py
-   ```
-2. **Grant Accessibility Permission (Required by macOS):**
-   - Open **System Settings → Privacy & Security → Accessibility**.
-   - Enable the toggle for **Terminal** (or **iTerm** / the Python binary you run the script from).
-   - Without Accessibility permission, macOS will accept the connection but ignore simulated mouse/keyboard events.
-
-### Linux (X11 / Wayland)
-1. Install Python 3 and `pynput`:
-   ```bash
-   pip3 install pynput
-   python3 tools/pc_input_receiver.py
-   ```
-2. **Display Server Notes:**
-   - **X11 (Ubuntu Xorg, Mint, etc.):** Works out of the box with `pynput`.
-   - **Wayland (Ubuntu 22.04+ / Fedora default):** Wayland restricts synthetic input from unprivileged XWayland/uinput clients. Either switch your login session to **Xorg** (recommended for full mouse/keyboard control), or run inside an XWayland-compatible environment / grant `uinput` permissions if using a uinput bridge.
-
-### Android-to-Android Target (No PC Script Needed)
-To control a second Android phone or Android TV box running TvRemote:
-1. On the **target Android device**:
-   - Open **Android Settings → Accessibility → TV Remote input receiver** and turn it **On**.
-   - In **TvRemote → Tools** (or Settings), turn on **Android Input Receiver** (and optionally set a 4-digit PIN).
-2. On the **controller phone**:
-   - Switch **Connection mode** to **Wi-Fi Input** (using **Local Wi-Fi** or **Wi-Fi Direct**), select the target device (or enter `192.168.49.1` over Wi-Fi Direct), and tap **Connect**.
+### Included PC Companion Capabilities
+- **Adaptive Media & HTPC Remote**: Detects active YouTube, Netflix, Spotify, VLC, or generic media via WinRT SMTC + Win32 window titles, streams Now Playing metadata + compressed cover art (`<= 160x160` JPEG), and controls system master volume (`0–100%` + mute) via Windows Core Audio.
+- **Presentation Clicker & Click-Through Spotlight**: Controls PowerPoint slideshow via COM (with live slide index, title, and speaker notes) or browser decks via keystrokes, plus a DPI-aware click-through Spotlight / Laser Pointer overlay (`pc_spotlight.py`).
+- **Allowlist-Only App Launcher**: Exposes built-in Windows apps, Start Menu `.lnk` shortcuts, and optional entries configured in `~/.tvremote/apps.json` (`[{"id":"my_app","name":"My App","category":"Custom","path":"C:\\Path\\To\\App.exe"}]`). Raw shell commands are never executed.
+- **Power Controls**: Lock, Sleep, Restart, Shutdown (confirmation-gated), and Abort Shutdown.
 
 ---
 
-## 2. Wi-Fi PC Webcam & Wi-Fi PC Speaker
+## 2. Zero-Account Cross-Network Setup (Control from Any Network)
+
+Port `50007` automatically multiplexes **raw NDJSON TCP** and **RFC 6455 WebSocket** (`GET ` prefix) on the same port. Whenever `--tunnel` or `--relay` is active, a non-empty pairing token and `HMAC-SHA256` challenge-response authentication are enforced automatically.
+
+### Option A: Cloudflare Quick Tunnel (Free, Zero Account)
+1. Install `cloudflared` on your PC.
+2. Start the receiver with `--tunnel auto` or `--tunnel cloudflared`:
+   ```powershell
+   python tools/pc_input_receiver.py --tunnel cloudflared --qr-gui
+   ```
+3. `pc_input_receiver.py` generates a temporary `wss://<random>.trycloudflare.com` endpoint and embeds both your LAN IP (`h=`) and tunnel URL (`r=`) in the QR code. The phone tries LAN first (1.5s) and seamlessly falls back to the tunnel when away from home.
+
+### Option B: Self-Hosted Zero-Account Relay (`pc_relay_server.py`)
+Run on any VPS or public host (zero accounts, zero database, 20s ping/pong keepalive):
+```powershell
+python tools/pc_relay_server.py --port 8765
+```
+Then connect your PC companion to the relay (behind TLS/Caddy/Nginx `wss://` or local `ws://`):
+```powershell
+python tools/pc_input_receiver.py --relay wss://relay.yourdomain.example/ws --qr-gui
+```
+
+### Option C: UPnP Router Port Mapping
+If your router supports UPnP IGD:
+```powershell
+python tools/pc_input_receiver.py --tunnel upnp --qr-gui
+```
+
+### Option D: Direct Mesh / VPN (Tailscale / ZeroTier / WireGuard)
+Run `python tools/pc_input_receiver.py` normally and connect your phone directly to your PC's mesh IP (e.g. `100.x.y.z:50007` or `ws://100.x.y.z:50007`).
+
+---
+
+## 3. macOS & Linux Receiver Setup
+Install Python 3 and `pynput`:
+```bash
+pip3 install pynput
+python3 tools/pc_input_receiver.py
+```
+- **macOS**: Grant Accessibility permission to **Terminal** / **iTerm** in **System Settings → Privacy & Security → Accessibility**.
+- **Linux**: X11 works out of the box; on Wayland, use an Xorg session for full synthetic input support.
+
+### Android-to-Android Target (No PC Script Needed)
+1. On the target Android device, enable **Android Settings → Accessibility → TV Remote input receiver** and turn on **Android Input Receiver** in **TvRemote → Tools**.
+2. On the controller phone, switch **Connection mode** to **Wi-Fi Input** and connect.
+
+---
+
+## 4. Wi-Fi PC Webcam & Wi-Fi PC Speaker
 
 ### Easiest Way (Windows 1-Click Launcher)
 1. On your phone, open **TvRemote → Tools** tab and tap **Start webcam** and/or **Start Wi-Fi speaker**.
-2. On your Windows PC (same Wi-Fi), double-click:
-   ```
-   tools\Start-TvRemote-PC.bat
-   ```
-3. On first run it installs `pyaudiowpatch` once automatically, then auto-discovers your phone on Wi-Fi, opens the interactive **Webcam Control Hub** in your browser (if webcam is on), and starts streaming PC audio to your phone (if speaker is on).
+2. On your Windows PC (same Wi-Fi), double-click `tools\Start-TvRemote-PC.bat`.
 
 ### Manual / Advanced Options
-
-#### Wi-Fi PC Webcam (Browser / OBS Virtual Camera)
-- Scan the **QR code** shown in the **Tools** tab, or open `http://<phone-ip>:8080` in any browser.
-- The **Web Control Hub** lets you flip Front/Back camera, toggle Torch, switch 720p/480p, go Fullscreen, or save a snapshot directly from your PC.
-- **Use as a real PC webcam (Zoom, Meet, Teams, Discord):**
-  1. Open **OBS Studio** → **Sources** → **+** → **Media Source** (or **Browser Source**).
-  2. Set URL to `http://<phone-ip>:8080/video`.
-  3. Click **Start Virtual Camera** in OBS, then pick **OBS Virtual Camera** in Zoom/Meet/Discord.
-
-#### Wi-Fi Speaker (Python or FFmpeg)
-- **Auto-discover from terminal:**
+- **Webcam Hub**: Open `http://<phone-ip>:8080` (or `http://<phone-ip>:8080/video` in OBS Media Source -> OBS Virtual Camera).
+- **Wi-Fi Speaker**:
   ```powershell
   python tools/pc_audio_sender.py
-  ```
-- **Manual IP override:**
-  ```powershell
   python tools/pc_audio_sender.py 192.168.1.42 50005
-  ```
-- **FFmpeg one-liner (if Stereo Mix is enabled in Windows Sound settings):**
-  ```powershell
-  ffmpeg -f dshow -i audio="Stereo Mix" -f s16le -ar 48000 -ac 2 udp://192.168.1.42:50005?pkt_size=1440
   ```

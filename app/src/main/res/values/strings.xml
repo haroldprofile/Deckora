@@ -4,4 +4,7 @@
     <string name="force_rotate_service_description">Shows the apps you choose in TV Remote upside down (180°) while they are open, then restores normal rotation when you leave them.</string>
     <string name="remote_input_service_label">TV Remote input receiver</string>
     <string name="remote_input_service_description">Lets another phone or PC running TV Remote inject mouse gestures, clicks, scrolling, and keyboard text over Wi-Fi or Wi-Fi Direct when you turn on the Android Input Receiver.</string>
+    <string name="pc_companion_scan_qr">Scan PC QR</string>
+    <string name="pc_companion_auto_reconnect">Auto-reconnect on unlock</string>
+    <string name="pc_companion_remote_endpoint">Remote Endpoint (wss:// / ws:// / tcp://)</string>
 </resources>

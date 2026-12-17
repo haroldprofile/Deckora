@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,7 +47,9 @@ import androidx.compose.ui.unit.sp
 fun RemoteTab(
     vm: RemoteViewModel,
     onOpenDevices: () -> Unit = {},
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onOpenTools: () -> Unit = {},
+    onScanPcQr: () -> Unit = {}
 ) {
     var showModeDialog by remember { mutableStateOf(false) }
 
@@ -181,6 +184,65 @@ fun RemoteTab(
                 }
                 AnimatedVisibility(visible = vm.busy) {
                     UpdateProgressIndicator(vm.updateText)
+                }
+            }
+        }
+
+        if (vm.connectionMode == ConnectionMode.WIFI_INPUT) {
+            val quickShape = RoundedCornerShape(18.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(quickShape)
+                    .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)), quickShape)
+                    .border(1.dp, GlassBorder, quickShape)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Key3D(
+                    label = "Media & HTPC",
+                    modifier = Modifier.width(104.dp),
+                    base = Accent,
+                    faceHeight = 34.dp,
+                    shape = RoundedCornerShape(12.dp),
+                    fontSize = 11.sp
+                ) {
+                    vm.setPcToolsSubTab(PcToolsSubTab.MEDIA_HTPC)
+                    onOpenTools()
+                }
+                Key3D(
+                    label = "Presenter",
+                    modifier = Modifier.width(88.dp),
+                    base = KeyBase,
+                    faceHeight = 34.dp,
+                    shape = RoundedCornerShape(12.dp),
+                    fontSize = 11.sp
+                ) {
+                    vm.setPcToolsSubTab(PcToolsSubTab.PRESENTER)
+                    onOpenTools()
+                }
+                Key3D(
+                    label = "Apps & Power",
+                    modifier = Modifier.width(104.dp),
+                    base = KeyBase,
+                    faceHeight = 34.dp,
+                    shape = RoundedCornerShape(12.dp),
+                    fontSize = 11.sp
+                ) {
+                    vm.setPcToolsSubTab(PcToolsSubTab.APPS_POWER)
+                    onOpenTools()
+                }
+                Key3D(
+                    label = "Scan PC QR",
+                    modifier = Modifier.width(96.dp),
+                    base = KeyBase,
+                    faceHeight = 34.dp,
+                    shape = RoundedCornerShape(12.dp),
+                    fontSize = 11.sp
+                ) {
+                    onScanPcQr()
                 }
             }
         }

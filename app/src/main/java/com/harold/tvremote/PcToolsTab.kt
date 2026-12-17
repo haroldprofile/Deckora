@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,9 +38,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,8 +69,13 @@ import kotlin.concurrent.thread
 @Composable
 fun PcToolsTab(vm: RemoteViewModel) {
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val activeSubTab by vm.pcToolsSubTab.collectAsState()
     var copiedMessage by remember { mutableStateOf("") }
+    var showTopQr by remember { mutableStateOf(false) }
     var showQr by remember { mutableStateOf(false) }
+    var qrModePair by rememberSaveable { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
     var peers by remember { mutableStateOf<List<DiscoveredPcPeer>>(emptyList()) }
     var scanningPeers by remember { mutableStateOf(false) }
     var manualPeerIp by remember { mutableStateOf("") }
@@ -77,6 +85,16 @@ fun PcToolsTab(vm: RemoteViewModel) {
     var micPackets by remember { mutableStateOf(0L) }
     var pendingMicPeer by remember { mutableStateOf<DiscoveredPcPeer?>(null) }
     var pendingBridgeAction by remember { mutableStateOf<AudioInputSource?>(null) }
+
+    if (showQrScanner) {
+        QrScannerOverlay(
+            onParsed = { payload ->
+                showQrScanner = false
+                vm.applyPairingQrPayload(payload)
+            },
+            onDismiss = { showQrScanner = false }
+        )
+    }
 
     var hasCameraPerm by remember {
         mutableStateOf(
@@ -89,8 +107,19 @@ fun PcToolsTab(vm: RemoteViewModel) {
         )
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(ctx, lifecycleOwner) {
+        val unregisterNet = WifiNetworkResolver.observeNetworkChanges(ctx) { resolved ->
+            PcToolsState.updateLocalIpSafely(resolved)
+        }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                PcToolsState.refreshLocalIp(ctx)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
         onDispose {
+            unregisterNet()
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             micSender?.stop()
             micSender = null
             micTargetIp = null
@@ -179,7 +208,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
     }
 
     LaunchedEffect(Unit) {
-        PcToolsState.refreshLocalIp()
+        PcToolsState.refreshLocalIp(ctx)
         vm.refreshBluetoothAudioSupport()
     }
 
@@ -217,6 +246,34 @@ fun PcToolsTab(vm: RemoteViewModel) {
             .padding(horizontal = 18.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // ----- Glassmorphic Sub-Tab Deck (Hub & QR | Media & HTPC | Presenter | Apps & Power) -----
+        val deckShape = RoundedCornerShape(18.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(deckShape)
+                .background(GlassSurface, deckShape)
+                .border(1.dp, GlassBorder, deckShape)
+                .horizontalScroll(rememberScrollState())
+                .padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PcToolsSubTab.values().forEach { subTab ->
+                val selected = activeSubTab == subTab
+                Key3D(
+                    label = subTab.label,
+                    modifier = Modifier.width(106.dp),
+                    base = if (selected) Accent else KeyBase,
+                    faceHeight = 36.dp,
+                    shape = RoundedCornerShape(12.dp),
+                    fontSize = 11.sp
+                ) {
+                    vm.setPcToolsSubTab(subTab)
+                }
+            }
+        }
+
         val bannerMsg = copiedMessage.ifEmpty {
             vm.audioBridgeNotice.ifEmpty { PcToolsState.statusMessage }
         }
@@ -234,6 +291,81 @@ fun PcToolsTab(vm: RemoteViewModel) {
                     color = if (vm.audioBridgeNotice.isNotEmpty()) Warn else AccentText,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        if (activeSubTab != PcToolsSubTab.HUB_QR) {
+            when (activeSubTab) {
+                PcToolsSubTab.MEDIA_HTPC -> MediaHtpcPanel(vm)
+                PcToolsSubTab.PRESENTER -> PresenterPanel(vm)
+                PcToolsSubTab.APPS_POWER -> AppsPowerShortcutsPanel(vm)
+                PcToolsSubTab.HUB_QR -> Unit
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            return@Column
+        }
+
+        // ----- Quick PC Companion QR Pair Card -----
+        Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp, elevated = true) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Quick PC Companion Pairing",
+                        color = TextMain,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (phoneIp.isNotBlank()) {
+                            "Phone Wi-Fi IP: $phoneIp · Zero-account QR setup"
+                        } else {
+                            "Scan the PC receiver QR to connect over LAN or tunnel"
+                        },
+                        color = if (phoneIp.isNotBlank()) Good else TextDim,
+                        fontSize = 12.sp
+                    )
+                }
+                Key3D(
+                    label = "Refresh IP",
+                    modifier = Modifier.width(88.dp),
+                    faceHeight = 36.dp,
+                    fontSize = 11.sp
+                ) {
+                    PcToolsState.refreshLocalIp(ctx)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Key3D(
+                    label = "Scan PC QR",
+                    modifier = Modifier.weight(1f),
+                    base = Accent,
+                    faceHeight = 44.dp,
+                    fontSize = 13.sp
+                ) {
+                    showQrScanner = true
+                }
+                Key3D(
+                    label = if (showTopQr) "Hide Hub QR" else "Show Hub QR",
+                    modifier = Modifier.weight(1f),
+                    base = if (showTopQr) Accent else KeyBase,
+                    faceHeight = 44.dp,
+                    fontSize = 13.sp
+                ) {
+                    PcToolsState.refreshLocalIp(ctx)
+                    showTopQr = !showTopQr
+                }
+            }
+            if (showTopQr) {
+                HubQrInlinePanel(
+                    phoneIp = phoneIp,
+                    qrModePair = qrModePair,
+                    onSelectPairMode = { qrModePair = it },
+                    onRefreshIp = { PcToolsState.refreshLocalIp(ctx) }
                 )
             }
         }
@@ -492,8 +624,8 @@ fun PcToolsTab(vm: RemoteViewModel) {
         }
 
         // ----- Card 1: Android Input Receiver (R1: Receive Wi-Fi / Wi-Fi Direct KB & Mouse) -----
-        val lifecycleOwner = LocalLifecycleOwner.current
-        var accessibilityOn by remember(receiverOn) { mutableStateOf(RemoteInputAccessibilityService.isEnabled(ctx)) }
+        val isAccessibilityOn = RemoteInputAccessibilityService.isEnabled(ctx)
+        var accessibilityOn by remember(receiverOn, isAccessibilityOn) { mutableStateOf(isAccessibilityOn) }
         DisposableEffect(lifecycleOwner, ctx) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
@@ -704,21 +836,17 @@ fun PcToolsTab(vm: RemoteViewModel) {
                         faceHeight = 38.dp,
                         fontSize = 12.sp
                     ) {
+                        PcToolsState.refreshLocalIp(ctx)
                         showQr = !showQr
                     }
                 }
-                if (showQr && phoneIp.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        QrCodeBox(
-                            content = PcToolsState.webcamUrl(),
-                            modifier = Modifier.size(164.dp)
-                        )
-                    }
+                if (showQr) {
+                    HubQrInlinePanel(
+                        phoneIp = phoneIp,
+                        qrModePair = qrModePair,
+                        onSelectPairMode = { qrModePair = it },
+                        onRefreshIp = { PcToolsState.refreshLocalIp(ctx) }
+                    )
                 }
             }
         }
@@ -976,5 +1104,88 @@ fun PcToolsTab(vm: RemoteViewModel) {
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun HubQrInlinePanel(
+    phoneIp: String,
+    qrModePair: Boolean,
+    onSelectPairMode: (Boolean) -> Unit,
+    onRefreshIp: () -> Unit
+) {
+    val qrPanelShape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .background(GlassSurfaceElevated, qrPanelShape)
+            .border(1.dp, GlassBorder, qrPanelShape)
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (phoneIp.isNotBlank()) {
+            val qrUrl = if (qrModePair) {
+                "${PcToolsState.webcamUrl()}/pair"
+            } else {
+                PcToolsState.webcamUrl()
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Key3D(
+                    label = "Hub / Webcam",
+                    modifier = Modifier.weight(1f),
+                    base = if (!qrModePair) Accent else KeyBase,
+                    faceHeight = 34.dp,
+                    fontSize = 11.sp
+                ) { onSelectPairMode(false) }
+                Key3D(
+                    label = "PC Quick Setup",
+                    modifier = Modifier.weight(1f),
+                    base = if (qrModePair) Accent else KeyBase,
+                    faceHeight = 34.dp,
+                    fontSize = 11.sp
+                ) { onSelectPairMode(true) }
+            }
+            Text(
+                text = "Wi-Fi IP: $phoneIp",
+                color = Good,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = qrUrl,
+                color = TextMain,
+                fontSize = 12.sp
+            )
+            QrCodeBox(
+                content = qrUrl,
+                modifier = Modifier.size(172.dp)
+            )
+        } else {
+            Text(
+                text = "No active Wi-Fi or hotspot IP detected",
+                color = Warn,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "Connect to Wi-Fi or enable your phone hotspot, then tap Refresh IP.",
+                color = TextDim,
+                fontSize = 11.sp
+            )
+            Key3D(
+                label = "Refresh IP",
+                modifier = Modifier.fillMaxWidth(),
+                base = Accent,
+                faceHeight = 38.dp,
+                fontSize = 12.sp
+            ) {
+                onRefreshIp()
+            }
+        }
     }
 }

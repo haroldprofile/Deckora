@@ -1,5 +1,8 @@
 package com.harold.tvremote
 
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -42,6 +45,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,13 +77,26 @@ fun SettingsTab(vm: RemoteViewModel) {
     var showRotationAppsExpanded by rememberSaveable { mutableStateOf(false) }
     var showWifiInputExpanded by rememberSaveable { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
     var canWrite by remember { mutableStateOf(ForceRotateAccessibilityService.canWriteSettings(context)) }
     var serviceOn by remember { mutableStateOf(ForceRotateAccessibilityService.isEnabled(context)) }
+    val remoteEndpoint by vm.wifiInputRemoteEndpoint.collectAsState()
+    val autoReconnectOnUnlock by vm.autoReconnectOnUnlock.collectAsState()
 
     if (showPicker) {
         ForceRotateAppPickerDialog(
             vm = vm,
             onDismiss = { showPicker = false }
+        )
+    }
+
+    if (showQrScanner) {
+        QrScannerOverlay(
+            onParsed = { payload ->
+                showQrScanner = false
+                vm.applyPairingQrPayload(payload)
+            },
+            onDismiss = { showQrScanner = false }
         )
     }
 
@@ -123,9 +141,55 @@ fun SettingsTab(vm: RemoteViewModel) {
 
         when (vm.connectionMode) {
             ConnectionMode.WIFI -> WifiSections(vm)
-            ConnectionMode.WIFI_INPUT -> WifiInputSection(vm)
+            ConnectionMode.WIFI_INPUT -> WifiInputSection(vm, onScanPcQr = { showQrScanner = true })
             ConnectionMode.BLUETOOTH -> BluetoothSection(vm)
             ConnectionMode.IR -> IrSections(vm)
+        }
+
+        // ----- R2: Collapsible Paired & Available Devices + Auto-BT-Enable Scan -----
+        SettingsDeviceListsSection(vm)
+
+        // ----- R7: PC Companion Cross-Network & Auto-Reconnect -----
+        GlassSettingsGroup("PC COMPANION & RECONNECT") {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Key3D(
+                    label = "Scan PC QR (LAN / Cross-Network)",
+                    modifier = Modifier.fillMaxWidth(),
+                    base = Accent,
+                    faceHeight = 44.dp,
+                    fontSize = 13.sp
+                ) { showQrScanner = true }
+
+                OutlinedTextField(
+                    value = remoteEndpoint,
+                    onValueChange = { vm.setWifiInputRemoteEndpoint(it) },
+                    label = { Text("Remote Endpoint (wss:// / ws:// / tcp://)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Optional cross-network fallback used automatically when LAN IP is unreachable or blank (no account required).",
+                    color = TextDim,
+                    fontSize = 12.sp
+                )
+            }
+            GlassSettingsDivider()
+            GlassSettingsRow(
+                title = "Auto-reconnect on unlock",
+                subtitle = "Reconnect automatically to your active TV, PC, or Bluetooth target when you unlock your phone",
+                icon = { tint -> GlassIconWifi(tint) },
+                trailing = {
+                    Switch(
+                        checked = autoReconnectOnUnlock,
+                        onCheckedChange = { vm.setAutoReconnectOnUnlock(it) }
+                    )
+                },
+                onClick = { vm.setAutoReconnectOnUnlock(!autoReconnectOnUnlock) }
+            )
         }
 
         // ----- WI-FI INPUT & P2P quick access when viewing other modes -----
@@ -133,10 +197,10 @@ fun SettingsTab(vm: RemoteViewModel) {
             GlassSettingsGroup("WI-FI INPUT & P2P") {
                 GlassSettingsRow(
                     title = "Wi-Fi & Wi-Fi Direct Input",
-                    subtitle = if (vm.wifiInputHost.isNotBlank()) {
-                        "${vm.wifiInputTransport.label} · ${vm.wifiInputHost}"
-                    } else {
-                        "Control PCs (Windows/macOS/Linux) or another phone"
+                    subtitle = when {
+                        vm.wifiInputHost.isNotBlank() -> "${vm.wifiInputTransport.label} · ${vm.wifiInputHost}"
+                        remoteEndpoint.isNotBlank() -> "Cross-network · $remoteEndpoint"
+                        else -> "Control PCs (Windows/macOS/Linux) or another phone"
                     },
                     value = vm.wifiInputTarget.label,
                     icon = { tint -> GlassIconWifi(tint) },
@@ -144,7 +208,7 @@ fun SettingsTab(vm: RemoteViewModel) {
                 )
                 AnimatedVisibility(visible = showWifiInputExpanded) {
                     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                        WifiInputEditorContent(vm)
+                        WifiInputEditorContent(vm, onScanPcQr = { showQrScanner = true })
                     }
                 }
             }
@@ -1065,14 +1129,15 @@ private fun WifiSections(vm: RemoteViewModel) {
 }
 
 @Composable
-private fun WifiInputSection(vm: RemoteViewModel) {
+private fun WifiInputSection(vm: RemoteViewModel, onScanPcQr: () -> Unit = {}) {
     SectionCard("Wi-Fi & Wi-Fi Direct Input") {
-        WifiInputEditorContent(vm)
+        WifiInputEditorContent(vm, onScanPcQr = onScanPcQr)
     }
 }
 
 @Composable
-private fun WifiInputEditorContent(vm: RemoteViewModel) {
+private fun WifiInputEditorContent(vm: RemoteViewModel, onScanPcQr: () -> Unit = {}) {
+    val remoteEndpoint by vm.wifiInputRemoteEndpoint.collectAsState()
     val p2pPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -1081,10 +1146,17 @@ private fun WifiInputEditorContent(vm: RemoteViewModel) {
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            "Control a Windows/macOS/Linux PC (run tools/pc_input_receiver.py) or another Android phone running TvRemote over Wi-Fi or Wi-Fi Direct.",
+            "Control a Windows/macOS/Linux PC (run tools/pc_input_receiver.py) or another Android phone running TvRemote over Wi-Fi, Wi-Fi Direct, or remote tunnel.",
             color = TextDim,
             fontSize = 12.sp
         )
+        Key3D(
+            label = "Scan PC Pairing QR",
+            modifier = Modifier.fillMaxWidth(),
+            base = Accent,
+            faceHeight = 42.dp,
+            fontSize = 13.sp
+        ) { onScanPcQr() }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             WifiInputTransport.values().forEach { t ->
                 Key3D(
@@ -1110,7 +1182,15 @@ private fun WifiInputEditorContent(vm: RemoteViewModel) {
         OutlinedTextField(
             value = vm.wifiInputHost,
             onValueChange = { vm.updateWifiInputHost(it) },
-            label = { Text("Target IP address") },
+            label = { Text("Target IP address (optional if Remote Endpoint set)") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = remoteEndpoint,
+            onValueChange = { vm.setWifiInputRemoteEndpoint(it) },
+            label = { Text("Remote Endpoint (wss:// / ws:// / tcp://)") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             modifier = Modifier.fillMaxWidth()
@@ -1118,9 +1198,9 @@ private fun WifiInputEditorContent(vm: RemoteViewModel) {
         OutlinedTextField(
             value = vm.wifiInputPin,
             onValueChange = { vm.updateWifiInputPin(it) },
-            label = { Text("Pairing PIN (optional)") },
+            label = { Text("Pairing PIN / Token (optional)") },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
             modifier = Modifier.fillMaxWidth()
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1185,5 +1265,297 @@ private fun WifiInputEditorContent(vm: RemoteViewModel) {
             Key3D("Disconnect", Modifier.weight(1f)) { vm.disconnect() }
         }
         Text(vm.status, color = TextDim, fontSize = 12.sp)
+    }
+}
+
+@SuppressLint("MissingPermission")
+@Composable
+private fun SettingsDeviceListsSection(vm: RemoteViewModel) {
+    val ctx = LocalContext.current
+    val btDiscovery = remember(ctx) { BluetoothDiscoveryController(ctx) }
+    val btScanState by btDiscovery.state.collectAsState()
+
+    var pairedExpanded by rememberSaveable { mutableStateOf(false) }
+    var availableExpanded by rememberSaveable { mutableStateOf(false) }
+    var autoEnableBtOnScan by rememberSaveable { mutableStateOf(true) }
+    var scanNotice by remember { mutableStateOf("") }
+
+    DisposableEffect(btDiscovery) {
+        btDiscovery.onDeviceBonded = { bondedAddress ->
+            btDiscovery.prepareForConnect()
+            vm.selectMode(ConnectionMode.BLUETOOTH)
+            vm.selectBluetoothDevice(bondedAddress)
+            vm.connect()
+        }
+        btDiscovery.refresh()
+        onDispose {
+            btDiscovery.onDeviceBonded = null
+            btDiscovery.dispose()
+        }
+    }
+
+    fun startWifiScans() {
+        vm.scan()
+        vm.scanWifiInputPeers()
+    }
+
+    val btEnableLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            scanNotice = ""
+            btDiscovery.startDiscoveryAfterEnable()
+        } else {
+            scanNotice = "Bluetooth remained off — Wi-Fi scan ran without Bluetooth."
+        }
+        startWifiScans()
+    }
+
+    val btPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        when (btDiscovery.planScan()) {
+            BtScanStep.READY_TO_SCAN -> {
+                scanNotice = ""
+                btDiscovery.startDiscoveryAfterEnable()
+                startWifiScans()
+            }
+            BtScanStep.REQUEST_ENABLE_BT -> {
+                if (autoEnableBtOnScan) {
+                    btEnableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                } else {
+                    scanNotice = "Bluetooth is off (auto-enable disabled) — scanning Wi-Fi only."
+                    startWifiScans()
+                }
+            }
+            BtScanStep.REQUEST_PERMISSIONS -> {
+                scanNotice = "Bluetooth scan permission denied — scanning Wi-Fi only."
+                startWifiScans()
+            }
+            BtScanStep.UNSUPPORTED_NO_ADAPTER -> {
+                scanNotice = "No Bluetooth adapter — scanning Wi-Fi only."
+                startWifiScans()
+            }
+        }
+    }
+
+    fun runCombinedScan() {
+        availableExpanded = true
+        btDiscovery.refresh()
+        when (btDiscovery.planScan()) {
+            BtScanStep.READY_TO_SCAN -> {
+                scanNotice = ""
+                btDiscovery.startDiscoveryAfterEnable()
+                startWifiScans()
+            }
+            BtScanStep.REQUEST_PERMISSIONS -> {
+                val missing = BluetoothSupport.missingScanPermissions(ctx)
+                if (missing.isNotEmpty()) {
+                    btPermLauncher.launch(missing.toTypedArray())
+                } else {
+                    startWifiScans()
+                }
+            }
+            BtScanStep.REQUEST_ENABLE_BT -> {
+                if (autoEnableBtOnScan) {
+                    btEnableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                } else {
+                    scanNotice = "Bluetooth is off (auto-enable disabled) — scanning Wi-Fi only."
+                    startWifiScans()
+                }
+            }
+            BtScanStep.UNSUPPORTED_NO_ADAPTER -> {
+                scanNotice = "No Bluetooth adapter — scanning Wi-Fi only."
+                startWifiScans()
+            }
+        }
+    }
+
+    val activeHost = if (vm.connectionMode == ConnectionMode.WIFI_INPUT) vm.wifiInputHost else vm.ip
+    val partitioned = remember(
+        vm.found.toList(),
+        vm.wifiInputDiscoveredPeers,
+        vm.wifiDirectState.peers,
+        btScanState.pairedDevices,
+        btScanState.availableDevices,
+        vm.savedDevices.toList(),
+        activeHost,
+        vm.btAddress
+    ) {
+        RadarScannerLogic.partitionDevices(
+            wifiTvs = vm.found.toList(),
+            inputPeers = vm.wifiInputDiscoveredPeers,
+            p2pPeers = vm.wifiDirectState.peers,
+            pairedBtDevices = btScanState.pairedDevices,
+            availableBtDevices = btScanState.availableDevices,
+            savedDevices = vm.savedDevices.toList(),
+            activeHost = activeHost,
+            activeBtAddress = vm.btAddress
+        )
+    }
+
+    GlassSettingsGroup("DEVICE LISTS & SCANNING") {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Auto-enable Bluetooth when scanning",
+                    color = TextMain,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = autoEnableBtOnScan,
+                    onCheckedChange = { autoEnableBtOnScan = it }
+                )
+            }
+
+            Key3D(
+                label = if (btScanState.scanning || vm.scanning || vm.scanningWifiInputPeers) {
+                    "Scanning Devices..."
+                } else {
+                    "Scan Paired & Available Devices"
+                },
+                modifier = Modifier.fillMaxWidth(),
+                base = Accent,
+                faceHeight = 42.dp,
+                fontSize = 13.sp
+            ) {
+                runCombinedScan()
+            }
+
+            if (scanNotice.isNotBlank()) {
+                Text(scanNotice, color = Warn, fontSize = 12.sp)
+            }
+
+            // Collapsible Paired Devices
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { pairedExpanded = !pairedExpanded }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Paired Devices (${partitioned.paired.size})",
+                    color = TextMain,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (pairedExpanded) "Hide ▲" else "Show ▼",
+                    color = AccentText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            AnimatedVisibility(visible = pairedExpanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (partitioned.paired.isEmpty()) {
+                        Text("No paired or saved devices yet.", color = TextDim, fontSize = 12.sp)
+                    } else {
+                        partitioned.paired.forEach { node ->
+                            Key3D(
+                                label = "${node.kind.badge}: ${node.label}",
+                                modifier = Modifier.fillMaxWidth(),
+                                base = if (node.isActive) Accent else KeyBase,
+                                faceHeight = 38.dp,
+                                fontSize = 12.sp
+                            ) {
+                                val saved = if (node.id.startsWith("saved:")) {
+                                    vm.savedDevices.firstOrNull { it.id == node.id.removePrefix("saved:") }
+                                } else null
+                                if (saved != null) {
+                                    if (saved.type == SavedDeviceType.BLUETOOTH_HID) btDiscovery.prepareForConnect()
+                                    vm.selectAndConnectSavedDevice(saved)
+                                } else if (node.kind == RadarDeviceKind.BLUETOOTH) {
+                                    btDiscovery.prepareForConnect()
+                                    vm.selectMode(ConnectionMode.BLUETOOTH)
+                                    vm.selectBluetoothDevice(node.address)
+                                    vm.connect()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            GlassSettingsDivider()
+
+            // Collapsible Available Devices
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { availableExpanded = !availableExpanded }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Available Devices (${partitioned.available.size})",
+                    color = TextMain,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (availableExpanded) "Hide ▲" else "Show ▼",
+                    color = AccentText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            AnimatedVisibility(visible = availableExpanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (partitioned.available.isEmpty()) {
+                        Text("Tap Scan above to discover nearby TVs, PCs, and Bluetooth devices.", color = TextDim, fontSize = 12.sp)
+                    } else {
+                        partitioned.available.forEach { node ->
+                            Key3D(
+                                label = "${node.kind.badge}: ${node.label} (${node.subtitle})",
+                                modifier = Modifier.fillMaxWidth(),
+                                faceHeight = 38.dp,
+                                fontSize = 12.sp
+                            ) {
+                                when (node.kind) {
+                                    RadarDeviceKind.WIFI_TV -> {
+                                        vm.selectMode(ConnectionMode.WIFI)
+                                        vm.updateIp(node.address)
+                                        vm.connect()
+                                    }
+                                    RadarDeviceKind.WIFI_INPUT_PC,
+                                    RadarDeviceKind.WIFI_INPUT_PHONE -> {
+                                        vm.selectMode(ConnectionMode.WIFI_INPUT)
+                                        vm.selectWifiInputTarget(
+                                            if (node.kind == RadarDeviceKind.WIFI_INPUT_PC) WifiInputTarget.PC else WifiInputTarget.ANDROID
+                                        )
+                                        vm.updateWifiInputHost(node.address)
+                                        if (node.port > 0) vm.updateWifiInputPort(node.port)
+                                        vm.connect()
+                                    }
+                                    RadarDeviceKind.WIFI_DIRECT -> {
+                                        val peer = vm.wifiDirectState.peers.firstOrNull { it.deviceAddress == node.address }
+                                        if (peer != null) {
+                                            vm.selectMode(ConnectionMode.WIFI_INPUT)
+                                            vm.selectWifiInputTransport(WifiInputTransport.WIFI_DIRECT)
+                                            vm.connectWifiDirectPeer(peer, isReceiverRole = false)
+                                        }
+                                    }
+                                    RadarDeviceKind.BLUETOOTH -> {
+                                        btDiscovery.pairDevice(node.address)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

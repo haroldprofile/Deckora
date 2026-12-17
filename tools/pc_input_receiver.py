@@ -1,30 +1,62 @@
 #!/usr/bin/env python3
 """
-TvRemote PC Input Receiver (Windows, macOS, Linux):
-- Receives Wi-Fi & Wi-Fi Direct NDJSON keyboard/mouse events on TCP port 50007.
+TvRemote PC Input & Companion Receiver (Windows, macOS, Linux):
+- Multiplexes raw NDJSON TCP and RFC 6455 WebSocket on the same port (default 50007).
 - Replies to UDP port 50006 TVREMOTE_DISCOVER probes so the phone finds this PC automatically.
-- Uses native Windows SendInput (no extra dependencies required on Windows) or pynput on macOS/Linux.
+- Supports zero-account cross-network tunnels (--tunnel auto|cloudflared|upnp|none) and
+  outbound WebSocket relay (--relay ws(s)://...) with mandatory non-empty pairing token
+  and HMAC-SHA256 challenge-response authentication.
+- Dispatches keyboard/mouse input, adaptive media controls, Now Playing + cover art,
+  Core Audio volume control, PowerPoint/Browser presentation + click-through spotlight,
+  allowlist-only app launcher, and confirmation-gated Windows power actions.
+- Displays a terminal QR code (and optional --qr-gui popup) for <1 min pairing.
 
-Usage:
-    python tools/pc_input_receiver.py
-    python tools/pc_input_receiver.py --pin 1234
-    python tools/pc_input_receiver.py --port 50007
+Zero third-party packages required on Windows (Python 3.13 stdlib + Windows built-ins).
 """
 
+from __future__ import annotations
+
 import argparse
+import base64
 import ctypes
 from ctypes import wintypes
+from dataclasses import dataclass, field
+import hashlib
+import hmac
 import json
+import math
+import os
+from pathlib import Path
 import platform
+import re
+import secrets
+import shutil
 import socket
+import ssl
+import struct
+import subprocess
 import sys
 import threading
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+_TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+
+import pc_media_helper
+import pc_qr
+import pc_relay_server
+import pc_spotlight
 
 DISCOVERY_PORT = 50006
 PROBE_PAYLOAD = b"TVREMOTE_DISCOVER"
 DEFAULT_INPUT_PORT = 50007
 DEFAULT_WEBCAM_PORT = 8080
 DEFAULT_AUDIO_PORT = 50005
+MAX_MESSAGE_BYTES = pc_relay_server.MAX_FRAME_SIZE
 
 MOD_CTRL = 0x01
 MOD_SHIFT = 0x02
@@ -77,7 +109,6 @@ HID_SPECIAL_VK = {
     0x65: ("menu", 0x5D, True),
 }
 
-# F1..F12 (0x3A..0x45 -> VK 0x70..0x7B)
 for _i in range(12):
     HID_SPECIAL_VK[0x3A + _i] = (f"f{_i + 1}", 0x70 + _i, False)
 
@@ -233,15 +264,20 @@ def _create_windows_backend():
         "down": (0x28, True),
         "left": (0x25, True),
         "right": (0x27, True),
-        "home": (0xAC, True),  # VK_BROWSER_HOME
+        "home": (0xAC, True),
         "browser_back": (0xA6, True),
         "menu": (0x5D, True),
+        "page_up": (0x21, True),
+        "page_down": (0x22, True),
+        "f5": (0x74, False),
+        "f11": (0x7A, False),
         "volume_up": (0xAF, True),
         "volume_down": (0xAE, True),
         "volume_mute": (0xAD, True),
         "media_play_pause": (0xB3, True),
         "media_next": (0xB0, True),
         "media_previous": (0xB1, True),
+        "media_stop": (0xB2, True),
     }
 
     MOD_VK = [
@@ -332,7 +368,6 @@ def _create_windows_backend():
         def mouse_scroll(self, delta: int):
             if delta == 0:
                 return
-            # Canonical sign: delta > 0 = scroll up -> positive WHEEL_DELTA
             send_inputs([mouse_input(MOUSEEVENTF_WHEEL, data=int(delta) * WHEEL_DELTA)])
 
         def send_combo(self, modifiers: int, usage: int):
@@ -375,7 +410,6 @@ def _create_windows_backend():
             if not text:
                 return
             if modifiers & (MOD_CTRL | MOD_ALT | MOD_META):
-                # With non-shift modifiers, send as VK combo for the first character
                 ch = text[0].lower()
                 if "a" <= ch <= "z":
                     self.send_combo(modifiers, 0x04 + (ord(ch) - ord("a")))
@@ -394,7 +428,7 @@ def _create_windows_backend():
                     continue
                 utf16 = ch.encode("utf-16-le")
                 for idx in range(0, len(utf16), 2):
-                    cu = int.from_bytes(utf16[idx:idx + 2], "little")
+                    cu = int.from_bytes(utf16[idx : idx + 2], "little")
                     items.append(unicode_input(cu, False))
                     items.append(unicode_input(cu, True))
             send_inputs(items)
@@ -454,6 +488,7 @@ def _create_pynput_backend():
         "media_play_pause": getattr(Key, "media_play_pause", Key.space),
         "media_next": getattr(Key, "media_next", Key.right),
         "media_previous": getattr(Key, "media_previous", Key.left),
+        "media_stop": getattr(Key, "media_stop", Key.space),
         "browser_back": Key.esc,
     }
 
@@ -585,8 +620,15 @@ def create_backend(dry_run: bool = False):
 
 def _safe_int(val, default: int = 0) -> int:
     try:
+        if isinstance(val, float) and not math.isfinite(val):
+            return default
+        if isinstance(val, str):
+            f = float(val)
+            if not math.isfinite(f):
+                return default
+            return int(f)
         return int(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -634,6 +676,660 @@ def dispatch_input_message(msg: dict, backend):
                 backend.send_text(digit, 0)
 
 
+# ---- R6 Allowlisted PC App Launcher ----
+
+@dataclass
+class PcAppEntry:
+    id: str
+    name: str
+    category: str
+    source: str
+    executable: str
+    args: list[str] = field(default_factory=list)
+
+    def to_wire(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "category": self.category,
+            "source": self.source,
+        }
+
+
+_BUILTIN_APPS_SPEC = [
+    ("notepad", "Notepad", "Utilities", ["notepad.exe"]),
+    ("calc", "Calculator", "Utilities", ["calc.exe"]),
+    ("explorer", "File Explorer", "System", ["explorer.exe"]),
+    ("cmd", "Command Prompt", "System", ["cmd.exe"]),
+    ("powershell", "PowerShell", "System", ["powershell.exe"]),
+    ("taskmgr", "Task Manager", "System", ["taskmgr.exe"]),
+    (
+        "msedge",
+        "Microsoft Edge",
+        "Browser",
+        [
+            "msedge.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ],
+    ),
+    (
+        "chrome",
+        "Google Chrome",
+        "Browser",
+        [
+            "chrome.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        ],
+    ),
+    (
+        "firefox",
+        "Mozilla Firefox",
+        "Browser",
+        [
+            "firefox.exe",
+            r"C:\Program Files\Mozilla Firefox\firefox.exe",
+            r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe",
+        ],
+    ),
+    (
+        "vlc",
+        "VLC Media Player",
+        "Media",
+        [
+            "vlc.exe",
+            r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+            r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe",
+        ],
+    ),
+    (
+        "spotify",
+        "Spotify",
+        "Media",
+        [
+            "spotify.exe",
+            os.path.expandvars(r"%APPDATA%\Spotify\Spotify.exe"),
+        ],
+    ),
+    (
+        "powerpnt",
+        "PowerPoint",
+        "Office",
+        [
+            "powerpnt.exe",
+            r"C:\Program Files\Microsoft Office\root\Office16\POWERPNT.EXE",
+            r"C:\Program Files (x86)\Microsoft Office\root\Office16\POWERPNT.EXE",
+        ],
+    ),
+    (
+        "winword",
+        "Word",
+        "Office",
+        [
+            "winword.exe",
+            r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE",
+        ],
+    ),
+    (
+        "excel",
+        "Excel",
+        "Office",
+        [
+            "excel.exe",
+            r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE",
+        ],
+    ),
+    (
+        "obs64",
+        "OBS Studio",
+        "Media",
+        [
+            "obs64.exe",
+            r"C:\Program Files\obs-studio\bin\64bit\obs64.exe",
+        ],
+    ),
+    (
+        "code",
+        "VS Code",
+        "Dev",
+        [
+            "code.exe",
+            "Code.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe"),
+        ],
+    ),
+]
+
+
+class PcAppCatalog:
+    """Strict allowlist-only PC app catalog (built-ins + Start Menu .lnk + ~/.tvremote/apps.json)."""
+
+    def __init__(
+        self,
+        apps_json_path: Path | None = None,
+        scan_system: bool = True,
+        spawner=None,
+    ):
+        self.apps_json_path = Path(apps_json_path) if apps_json_path else (pc_qr.DEFAULT_CONFIG_DIR / "apps.json")
+        self.scan_system = scan_system
+        self._spawner = spawner
+        self._entries: dict[str, PcAppEntry] = {}
+        self.reload()
+
+    def reload(self) -> None:
+        entries: dict[str, PcAppEntry] = {}
+        is_win = detect_platform() == "windows"
+
+        if self.scan_system and is_win:
+            for app_id, name, category, candidates in _BUILTIN_APPS_SPEC:
+                resolved = self._resolve_candidate(candidates)
+                if resolved:
+                    entries[app_id] = PcAppEntry(
+                        id=app_id,
+                        name=name,
+                        category=category,
+                        source="builtin",
+                        executable=resolved,
+                    )
+            for entry in self._discover_start_menu_shortcuts():
+                entries.setdefault(entry.id, entry)
+
+        for entry in self._load_user_apps():
+            entries[entry.id] = entry
+
+        self._entries = entries
+
+    def _resolve_candidate(self, candidates: list[str]) -> str | None:
+        for cand in candidates:
+            if not cand or "%" in cand:
+                continue
+            if os.path.isabs(cand):
+                if os.path.isfile(cand):
+                    return cand
+            else:
+                found = shutil.which(cand)
+                if found:
+                    return found
+        return None
+
+    def _discover_start_menu_shortcuts(self, limit: int = 50) -> list[PcAppEntry]:
+        dirs = [
+            os.path.expandvars(r"%ProgramData%\Microsoft\Windows\Start Menu\Programs"),
+            os.path.expandvars(r"%AppData%\Microsoft\Windows\Start Menu\Programs"),
+        ]
+        found: list[PcAppEntry] = []
+        seen_names: set[str] = set()
+        for base_dir in dirs:
+            if not base_dir or "%" in base_dir or not os.path.isdir(base_dir):
+                continue
+            base_real = os.path.realpath(base_dir)
+            for root, _subdirs, files in os.walk(base_real):
+                for fname in files:
+                    if not fname.lower().endswith(".lnk"):
+                        continue
+                    stem = os.path.splitext(fname)[0].strip()
+                    low = stem.lower()
+                    if not stem or "uninstall" in low or "readme" in low or "help" in low:
+                        continue
+                    if low in seen_names:
+                        continue
+                    full_path = os.path.realpath(os.path.join(root, fname))
+                    if not full_path.startswith(base_real):
+                        continue
+                    slug = re.sub(r"[^a-z0-9]+", "_", low).strip("_")
+                    if not slug:
+                        continue
+                    seen_names.add(low)
+                    found.append(
+                        PcAppEntry(
+                            id=f"lnk_{slug}",
+                            name=stem,
+                            category="Apps",
+                            source="start_menu",
+                            executable=full_path,
+                        )
+                    )
+                    if len(found) >= limit:
+                        return found
+        return found
+
+    def _load_user_apps(self) -> list[PcAppEntry]:
+        if not self.apps_json_path.exists():
+            return []
+        try:
+            raw = json.loads(self.apps_json_path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        if not isinstance(raw, list):
+            return []
+        out: list[PcAppEntry] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            app_id = str(item.get("id", "")).strip()
+            name = str(item.get("name", "")).strip()
+            exe = str(item.get("path", "") or item.get("executable", "")).strip()
+            category = str(item.get("category", "Custom")).strip() or "Custom"
+            raw_args = item.get("args", [])
+            if not app_id or not name or not exe:
+                continue
+            if not re.match(r"^[A-Za-z0-9_.-]{1,64}$", app_id):
+                continue
+            args = [str(a) for a in raw_args] if isinstance(raw_args, list) else []
+            out.append(
+                PcAppEntry(
+                    id=app_id,
+                    name=name,
+                    category=category,
+                    source="custom",
+                    executable=exe,
+                    args=args,
+                )
+            )
+        return out
+
+    def register_entry(self, entry: PcAppEntry) -> None:
+        self._entries[entry.id] = entry
+
+    def list_apps(self) -> list[dict]:
+        return [e.to_wire() for e in self._entries.values()]
+
+    def launch(self, app_id: str) -> dict:
+        clean_id = (app_id or "").strip()
+        if not clean_id or clean_id not in self._entries:
+            return {
+                "type": "command_result",
+                "ok": False,
+                "action": "launch_pc_app",
+                "message": "App ID is not in the PC allowlist.",
+            }
+        entry = self._entries[clean_id]
+        try:
+            if self._spawner is not None:
+                self._spawner(entry)
+                return {
+                    "type": "command_result",
+                    "ok": True,
+                    "action": "launch_pc_app",
+                    "message": f"Launched {entry.name}",
+                }
+            if entry.executable.lower().endswith(".lnk"):
+                if hasattr(os, "startfile"):
+                    os.startfile(entry.executable)  # type: ignore[attr-defined]
+                else:
+                    return {
+                        "type": "command_result",
+                        "ok": False,
+                        "action": "launch_pc_app",
+                        "message": "Shortcut launch is only supported on Windows.",
+                    }
+            else:
+                subprocess.Popen([entry.executable, *entry.args], shell=False)
+            return {
+                "type": "command_result",
+                "ok": True,
+                "action": "launch_pc_app",
+                "message": f"Launched {entry.name}",
+            }
+        except Exception as exc:
+            return {
+                "type": "command_result",
+                "ok": False,
+                "action": "launch_pc_app",
+                "message": f"Could not launch {entry.name}: {exc}",
+            }
+
+
+# ---- R6 Power Controls ----
+
+VALID_POWER_ACTIONS = {"lock", "sleep", "restart", "shutdown", "cancel_shutdown"}
+CONFIRM_REQUIRED_POWER_ACTIONS = {"sleep", "restart", "shutdown"}
+
+
+def execute_power_action(
+    action: str,
+    confirm: bool = False,
+    platform_name: str | None = None,
+    dry_run: bool = False,
+    executor=None,
+) -> dict:
+    act = (action or "").strip().lower()
+    if act not in VALID_POWER_ACTIONS:
+        return {
+            "type": "command_result",
+            "ok": False,
+            "action": "power_action",
+            "message": f"Unsupported power action: {act}",
+        }
+    if act in CONFIRM_REQUIRED_POWER_ACTIONS and confirm is not True:
+        return {
+            "type": "command_result",
+            "ok": False,
+            "action": "power_action",
+            "message": f"Confirmation required for {act}.",
+        }
+
+    plat = platform_name if platform_name is not None else detect_platform()
+    if plat != "windows":
+        return {
+            "type": "command_result",
+            "ok": False,
+            "action": "power_action",
+            "message": "Power control is only supported on Windows hosts",
+        }
+
+    if executor is not None:
+        executor(act)
+        return {
+            "type": "command_result",
+            "ok": True,
+            "action": "power_action",
+            "message": f"Executed {act}",
+        }
+
+    if dry_run:
+        return {
+            "type": "command_result",
+            "ok": True,
+            "action": "power_action",
+            "message": f"Dry-run executed {act}",
+        }
+
+    try:
+        if act == "lock":
+            windll = getattr(ctypes, "windll", None)
+            if windll is None:
+                raise OSError("Windows user32 unavailable")
+            windll.user32.LockWorkStation()
+        elif act == "sleep":
+            subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], shell=False)
+        elif act == "restart":
+            subprocess.Popen(["shutdown", "/r", "/t", "5"], shell=False)
+        elif act == "shutdown":
+            subprocess.Popen(["shutdown", "/s", "/t", "5"], shell=False)
+        elif act == "cancel_shutdown":
+            subprocess.Popen(["shutdown", "/a"], shell=False)
+        return {
+            "type": "command_result",
+            "ok": True,
+            "action": "power_action",
+            "message": f"Executed {act}",
+        }
+    except Exception as exc:
+        return {
+            "type": "command_result",
+            "ok": False,
+            "action": "power_action",
+            "message": f"Power action {act} failed: {exc}",
+        }
+
+
+# ---- R7 Cross-Network Helpers (Cloudflared / UPnP / LAN IP) ----
+
+def detect_lan_ipv4() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except OSError:
+        pass
+    try:
+        _, _, addrs = socket.gethostbyname_ex(socket.gethostname())
+        for a in addrs:
+            if a and not a.startswith("127."):
+                return a
+    except OSError:
+        pass
+    return ""
+
+
+class CloudflaredTunnel:
+    """Zero-account Cloudflare Quick Tunnel manager."""
+
+    _URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+
+    def __init__(self, local_port: int):
+        self.local_port = local_port
+        self.proc: subprocess.Popen | None = None
+        self.public_ws_url: str = ""
+
+    def start(self, timeout_s: float = 15.0) -> str:
+        exe = shutil.which("cloudflared")
+        if not exe:
+            return ""
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self.proc = subprocess.Popen(
+            [exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self.local_port}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            creationflags=creation_flags,
+        )
+        found = threading.Event()
+
+        def reader():
+            if not self.proc or not self.proc.stdout:
+                return
+            for raw in self.proc.stdout:
+                line = raw.decode("utf-8", errors="ignore")
+                m = self._URL_RE.search(line)
+                if m and not self.public_ws_url:
+                    self.public_ws_url = "wss://" + m.group(0)[len("https://") :]
+                    found.set()
+
+        threading.Thread(target=reader, name="cloudflared-reader", daemon=True).start()
+        found.wait(timeout=timeout_s)
+        if not self.public_ws_url:
+            self.stop()
+        return self.public_ws_url
+
+    def stop(self) -> None:
+        if self.proc is not None:
+            try:
+                self.proc.terminate()
+            except Exception:
+                pass
+            self.proc = None
+
+
+def try_upnp_port_map(internal_ip: str, internal_port: int, external_port: int | None = None) -> str:
+    """Best-effort pure-stdlib UPnP IGD AddPortMapping + GetExternalIPAddress."""
+    ext_port = external_port or internal_port
+    if not internal_ip:
+        return ""
+    msearch = (
+        "M-SEARCH * HTTP/1.1\r\n"
+        "HOST: 239.255.255.250:1900\r\n"
+        "MAN: \"ssdp:discover\"\r\n"
+        "MX: 2\r\n"
+        "ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n"
+    ).encode("ascii")
+    location = ""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(2.0)
+            s.sendto(msearch, ("239.255.255.250", 1900))
+            data, _ = s.recvfrom(4096)
+            for line in data.decode("iso-8859-1", errors="ignore").split("\r\n"):
+                if line.lower().startswith("location:"):
+                    location = line.split(":", 1)[1].strip()
+                    break
+    except OSError:
+        return ""
+
+    if not location:
+        return ""
+
+    try:
+        with urllib.request.urlopen(location, timeout=3.0) as resp:
+            desc_xml = resp.read().decode("utf-8", errors="ignore")
+        root = ET.fromstring(desc_xml)
+        control_url = ""
+        service_type = ""
+        for svc in root.iter():
+            if svc.tag.endswith("service"):
+                st = ""
+                cu = ""
+                for child in svc:
+                    if child.tag.endswith("serviceType"):
+                        st = (child.text or "").strip()
+                    elif child.tag.endswith("controlURL"):
+                        cu = (child.text or "").strip()
+                if "WANIPConnection" in st or "WANPPPConnection" in st:
+                    service_type = st
+                    control_url = urllib.parse.urljoin(location, cu)
+                    break
+        if not control_url or not service_type:
+            return ""
+
+        def soap(action_name: str, body_inner: str) -> str:
+            envelope = (
+                '<?xml version="1.0"?>'
+                '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+                's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
+                "<s:Body>"
+                f'<u:{action_name} xmlns:u="{service_type}">{body_inner}</u:{action_name}>'
+                "</s:Body></s:Envelope>"
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                control_url,
+                data=envelope,
+                headers={
+                    "Content-Type": 'text/xml; charset="utf-8"',
+                    "SOAPAction": f'"{service_type}#{action_name}"',
+                },
+            )
+            with urllib.request.urlopen(req, timeout=3.0) as r:
+                return r.read().decode("utf-8", errors="ignore")
+
+        add_body = (
+            "<NewRemoteHost></NewRemoteHost>"
+            f"<NewExternalPort>{ext_port}</NewExternalPort>"
+            "<NewProtocol>TCP</NewProtocol>"
+            f"<NewInternalPort>{internal_port}</NewInternalPort>"
+            f"<NewInternalClient>{internal_ip}</NewInternalClient>"
+            "<NewEnabled>1</NewEnabled>"
+            "<NewPortMappingDescription>TvRemote</NewPortMappingDescription>"
+            "<NewLeaseDuration>0</NewLeaseDuration>"
+        )
+        soap("AddPortMapping", add_body)
+        ext_resp = soap("GetExternalIPAddress", "")
+        ext_root = ET.fromstring(ext_resp)
+        for el in ext_root.iter():
+            if el.tag.endswith("NewExternalIPAddress") and el.text:
+                wan_ip = el.text.strip()
+                if wan_ip:
+                    return f"tcp://{wan_ip}:{ext_port}"
+    except Exception:
+        return ""
+    return ""
+
+
+# ---- Client Connection Wrappers (TCP NDJSON + RFC 6455 WS + Relay) ----
+
+class _ClientChannel:
+    def __init__(self, send_fn, close_fn, peer_desc: str, is_remote: bool = False):
+        self._send_fn = send_fn
+        self._close_fn = close_fn
+        self.peer_desc = peer_desc
+        self.is_remote = is_remote
+        self._lock = threading.Lock()
+        self.closed = False
+
+    def send_json(self, obj: dict) -> bool:
+        if self.closed:
+            return False
+        payload = json.dumps(obj, separators=(",", ":"))
+        with self._lock:
+            if self.closed:
+                return False
+            try:
+                self._send_fn(payload)
+                return True
+            except Exception:
+                self.closed = True
+                return False
+
+    def close(self) -> None:
+        self.closed = True
+        try:
+            self._close_fn()
+        except Exception:
+            pass
+
+
+def _ws_connect_outbound(ws_url: str, timeout: float = 10.0) -> socket.socket:
+    """Pure-stdlib RFC 6455 outbound WebSocket client (supports ws:// and wss://)."""
+    parsed = urllib.parse.urlparse(ws_url)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("ws", "wss"):
+        raise ValueError(f"Unsupported relay scheme: {scheme}")
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if scheme == "wss" else 80)
+    path = parsed.path or "/ws"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+
+    raw_sock = socket.create_connection((host, port), timeout=timeout)
+    raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    if scheme == "wss":
+        try:
+            ctx = ssl.create_default_context()
+            sock: socket.socket = ctx.wrap_socket(raw_sock, server_hostname=host)
+        except Exception:
+            raw_sock.close()
+            raise
+    else:
+        sock = raw_sock
+
+    try:
+        sec_key = base64.b64encode(os.urandom(16)).decode("ascii")
+        host_hdr = f"{host}:{port}" if parsed.port else host
+        req = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host_hdr}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {sec_key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        ).encode("ascii")
+        sock.sendall(req)
+
+        buf = bytearray()
+        while b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("Relay closed during WebSocket handshake")
+            buf.extend(chunk)
+            if len(buf) > 16384:
+                raise ConnectionError("Relay HTTP response too large")
+
+        head = bytes(buf).split(b"\r\n\r\n", 1)[0].decode("iso-8859-1", errors="ignore")
+        first_line = head.split("\r\n", 1)[0]
+        if " 101 " not in first_line:
+            raise ConnectionError(f"Relay handshake failed: {first_line}")
+        sock.settimeout(None)
+        return sock
+    except Exception:
+        sock.close()
+        raise
+
+
+def build_relay_urls(relay_url: str, room_id: str, host_token: str) -> tuple[str, str]:
+    """Return (host_ws_url, client_ws_url) normalized for ws:// / wss://."""
+    norm = pc_qr.normalize_remote_endpoint(relay_url)
+    parsed = urllib.parse.urlparse(norm)
+    path = parsed.path if parsed.path and parsed.path != "/" else "/ws"
+    base = urllib.parse.urlunparse((parsed.scheme, parsed.netloc, path, "", "", ""))
+    host_q = urllib.parse.urlencode({"role": "host", "room": room_id, "token": host_token})
+    client_q = urllib.parse.urlencode({"role": "client", "room": room_id})
+    return f"{base}?{host_q}", f"{base}?{client_q}"
+
+
+# ---- Main Multiplexed Server ----
+
 class PcInputReceiverServer:
     def __init__(
         self,
@@ -643,36 +1339,109 @@ class PcInputReceiverServer:
         pin: str = "",
         backend=None,
         enable_discovery: bool = True,
+        tunnel_mode: str = "none",
+        relay_url: str = "",
+        enable_media_worker: bool | None = None,
+        spotlight_headless: bool | None = None,
+        app_catalog: PcAppCatalog | None = None,
+        dry_run: bool = False,
+        power_executor=None,
     ):
         self.host = host
         self.port = port
         self.discovery_port = discovery_port
-        self.pin = pin.strip()
-        self.backend = backend or create_backend(dry_run=False)
+        self.pin = (pin or "").strip()
+        self.tunnel_mode = (tunnel_mode or "none").strip().lower()
+        self.relay_url = (relay_url or "").strip()
+        self.dry_run = bool(dry_run)
+        self.power_executor = power_executor
+
+        # Security guard: require non-empty pairing token whenever tunnel or relay is active
+        if (self.tunnel_mode != "none" or self.relay_url) and not self.pin:
+            raise ValueError("Non-empty pairing token (--pin) is required when --tunnel or --relay is active.")
+
+        self.backend = backend or create_backend(dry_run=dry_run)
         self.enable_discovery = enable_discovery
         self.pc_name = socket.gethostname() or "TvRemote-PC"
         self.platform_name = detect_platform()
         self._running = threading.Event()
-        self._tcp_sock = None
-        self._udp_sock = None
+        self._tcp_sock: socket.socket | None = None
+        self._udp_sock: socket.socket | None = None
         self.actual_port = port
+        self.remote_endpoint = ""
+
+        self._clients_lock = threading.Lock()
+        self._clients: set[_ClientChannel] = set()
+
+        self.spotlight = pc_spotlight.SpotlightController(headless=spotlight_headless)
+        self.media_helper = pc_media_helper.WindowsMediaHelper(
+            backend=self.backend,
+            on_push=self.broadcast_message,
+            enable_worker=enable_media_worker,
+        )
+        self.app_catalog = app_catalog or PcAppCatalog(
+            scan_system=(not dry_run and "unittest" not in sys.modules),
+        )
+        self._tunnel: CloudflaredTunnel | None = None
+        self._relay_room = secrets.token_urlsafe(9)
+        self._relay_host_token = secrets.token_urlsafe(16)
 
     def start(self):
         self._running.set()
         tcp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         tcp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         tcp_sock.bind((self.host, self.port))
-        tcp_sock.listen(8)
+        tcp_sock.listen(16)
         tcp_sock.settimeout(0.5)
         self._tcp_sock = tcp_sock
         self.actual_port = tcp_sock.getsockname()[1]
 
-        if self.enable_discovery:
-            udp_thread = threading.Thread(target=self._run_discovery, daemon=True)
-            udp_thread.start()
+        self.media_helper.start()
 
-        tcp_thread = threading.Thread(target=self._accept_loop, daemon=True)
-        tcp_thread.start()
+        if self.enable_discovery:
+            threading.Thread(target=self._run_discovery, daemon=True).start()
+
+        threading.Thread(target=self._accept_loop, daemon=True).start()
+
+        if self.relay_url:
+            host_ws_url, client_ws_url = build_relay_urls(
+                self.relay_url, self._relay_room, self._relay_host_token
+            )
+            self.remote_endpoint = client_ws_url
+            threading.Thread(
+                target=self._run_relay_host_loop,
+                args=(host_ws_url,),
+                name="tvremote-relay-host",
+                daemon=True,
+            ).start()
+        elif self.tunnel_mode in ("auto", "cloudflared"):
+            t = CloudflaredTunnel(self.actual_port)
+            url = t.start(timeout_s=12.0)
+            if url:
+                self._tunnel = t
+                self.remote_endpoint = url
+            elif self.tunnel_mode == "auto":
+                lan_ip = detect_lan_ipv4()
+                self.remote_endpoint = try_upnp_port_map(lan_ip, self.actual_port)
+        elif self.tunnel_mode == "upnp":
+            lan_ip = detect_lan_ipv4()
+            self.remote_endpoint = try_upnp_port_map(lan_ip, self.actual_port)
+
+    def broadcast_message(self, msg: dict) -> None:
+        with self._clients_lock:
+            targets = list(self._clients)
+        for ch in targets:
+            if not ch.send_json(msg):
+                with self._clients_lock:
+                    self._clients.discard(ch)
+
+    def _register_client(self, ch: _ClientChannel) -> None:
+        with self._clients_lock:
+            self._clients.add(ch)
+
+    def _unregister_client(self, ch: _ClientChannel) -> None:
+        with self._clients_lock:
+            self._clients.discard(ch)
 
     def _run_discovery(self):
         try:
@@ -715,8 +1484,11 @@ class PcInputReceiverServer:
             try:
                 client, addr = self._tcp_sock.accept()
                 client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                t = threading.Thread(target=self._handle_client, args=(client, addr), daemon=True)
-                t.start()
+                threading.Thread(
+                    target=self._handle_client,
+                    args=(client, addr),
+                    daemon=True,
+                ).start()
             except socket.timeout:
                 continue
             except OSError:
@@ -724,71 +1496,406 @@ class PcInputReceiverServer:
 
     def _handle_client(self, client: socket.socket, addr):
         try:
-            f = client.makefile("r", encoding="utf-8", errors="ignore")
-            first = f.readline()
-            if not first:
-                return
-            try:
-                hello = json.loads(first.strip())
-            except json.JSONDecodeError:
-                self._send_ack(client, False, "Malformed handshake")
-                return
-
-            if not isinstance(hello, dict) or hello.get("type") != "hello":
-                self._send_ack(client, False, "Expected hello")
-                return
-
-            if self.pin and str(hello.get("pin", "")).strip() != self.pin:
-                self._send_ack(client, False, "Invalid PIN")
-                return
-
-            self._send_ack(client, True, "")
-            print(f"[Input] Connected: {addr[0]}:{addr[1]}")
-
-            for raw_line in f:
-                if not self._running.is_set():
+            deadline = time.monotonic() + 5.0
+            peek = b""
+            while len(peek) < 4:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
                     break
-                line = raw_line.strip()
-                if not line:
-                    continue
-                try:
-                    msg = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(msg, dict):
-                    continue
-                if msg.get("type") == "ping":
-                    client.sendall((json.dumps({"type": "pong"}) + "\n").encode("utf-8"))
-                    continue
-                dispatch_input_message(msg, self.backend)
+                client.settimeout(rem)
+                chunk = client.recv(4, socket.MSG_PEEK)
+                if not chunk:
+                    return
+                peek = chunk
+                if not b"GET ".startswith(peek):
+                    break
+                if len(peek) < 4:
+                    time.sleep(0.005)
+            if peek == b"GET ":
+                self._handle_ws_client(client, addr)
+            else:
+                client.settimeout(None)
+                self._handle_tcp_client(client, addr)
         except OSError:
             pass
         finally:
-            try:
-                self.backend.release_all()
-            except Exception:
-                pass
-            try:
-                self.backend.mouse_up(0)
-            except Exception:
-                pass
             try:
                 client.close()
             except OSError:
                 pass
 
-    def _send_ack(self, client: socket.socket, ok: bool, error: str):
-        ack = {
+    def _verify_hmac(self, nonce: str, candidate_hmac: str) -> bool:
+        expected = hmac.new(
+            self.pin.encode("utf-8"),
+            nonce.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        return hmac.compare_digest(expected.lower(), (candidate_hmac or "").strip().lower())
+
+    def _authenticate_session(self, channel: _ClientChannel, read_next_msg, force_challenge: bool = False) -> bool:
+        first_msg = read_next_msg()
+        if not isinstance(first_msg, dict) or first_msg.get("type") != "hello":
+            channel.send_json(self._build_ack(False, "Expected hello"))
+            return False
+
+        if not self.pin:
+            channel.send_json(self._build_ack(True, ""))
+            return True
+
+        hello_pin = str(first_msg.get("pin", "")).strip()
+        if hello_pin and not force_challenge:
+            if hmac.compare_digest(hello_pin, self.pin):
+                channel.send_json(self._build_ack(True, ""))
+                return True
+            channel.send_json(self._build_ack(False, "Invalid PIN"))
+            return False
+
+        # Challenge-response auth (used for remote/WS or when hello.pin is empty)
+        nonce = secrets.token_hex(16)
+        if not channel.send_json({"type": "auth_challenge", "nonce": nonce}):
+            return False
+
+        resp = read_next_msg()
+        if not isinstance(resp, dict) or resp.get("type") != "auth_response":
+            channel.send_json(self._build_ack(False, "Expected auth_response"))
+            return False
+
+        if not self._verify_hmac(nonce, str(resp.get("hmac", ""))):
+            channel.send_json(self._build_ack(False, "Invalid pairing token"))
+            return False
+
+        channel.send_json(self._build_ack(True, ""))
+        return True
+
+    def _handle_tcp_client(self, client: socket.socket, addr):
+        channel = _ClientChannel(
+            send_fn=lambda txt: client.sendall((txt + "\n").encode("utf-8")),
+            close_fn=client.close,
+            peer_desc=f"{addr[0]}:{addr[1]}",
+            is_remote=False,
+        )
+        f = client.makefile("r", encoding="utf-8", errors="ignore")
+
+        def read_next():
+            while self._running.is_set():
+                line = f.readline(MAX_MESSAGE_BYTES + 2)
+                if not line:
+                    return None
+                if len(line) > MAX_MESSAGE_BYTES:
+                    if not line.endswith("\n"):
+                        while True:
+                            extra = f.readline(65536)
+                            if not extra:
+                                return None
+                            if extra.endswith("\n"):
+                                break
+                    continue
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                try:
+                    return json.loads(stripped)
+                except json.JSONDecodeError:
+                    continue
+            return None
+
+        try:
+            if not self._authenticate_session(channel, read_next, force_challenge=False):
+                return
+            self._register_client(channel)
+            print(f"[Input] Connected (TCP): {addr[0]}:{addr[1]}")
+
+            while self._running.is_set():
+                msg = read_next()
+                if msg is None:
+                    break
+                if isinstance(msg, dict):
+                    self._process_authenticated_message(msg, channel)
+        except OSError:
+            pass
+        finally:
+            self._unregister_client(channel)
+            channel.close()
+            self._release_held_inputs()
+
+    def _handle_ws_client(self, client: socket.socket, addr):
+        client.settimeout(10.0)
+        req = pc_relay_server.read_http_upgrade_request(client)
+        if req is None:
+            pc_relay_server.send_http_error(client, 400, "Bad Request")
+            return
+        _path, headers = req
+        ws_key = headers.get("sec-websocket-key", "")
+        if not ws_key or headers.get("upgrade", "").lower() != "websocket":
+            pc_relay_server.send_http_error(client, 400, "Bad Request")
+            return
+
+        accept = pc_relay_server.ws_accept_key(ws_key)
+        resp = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+        ).encode("ascii")
+        client.sendall(resp)
+        client.settimeout(None)
+
+        send_lock = threading.Lock()
+
+        def ws_send_text(txt: str):
+            frame = pc_relay_server.ws_encode_frame(pc_relay_server.OP_TEXT, txt.encode("utf-8"), mask=False)
+            with send_lock:
+                client.sendall(frame)
+
+        def ws_close():
+            try:
+                with send_lock:
+                    client.sendall(pc_relay_server.ws_encode_frame(pc_relay_server.OP_CLOSE, b"", mask=False))
+            except OSError:
+                pass
+            client.close()
+
+        channel = _ClientChannel(
+            send_fn=ws_send_text,
+            close_fn=ws_close,
+            peer_desc=f"ws://{addr[0]}:{addr[1]}",
+            is_remote=True,
+        )
+
+        def read_next():
+            while self._running.is_set():
+                try:
+                    frame = pc_relay_server.ws_read_frame(client, max_size=MAX_MESSAGE_BYTES)
+                except ValueError:
+                    return None
+                if frame is None:
+                    return None
+                opcode, payload = frame
+                if opcode == pc_relay_server.OP_CLOSE:
+                    return None
+                if opcode == pc_relay_server.OP_PING:
+                    with send_lock:
+                        client.sendall(pc_relay_server.ws_encode_frame(pc_relay_server.OP_PONG, payload, mask=False))
+                    continue
+                if opcode == pc_relay_server.OP_PONG:
+                    continue
+                if opcode == pc_relay_server.OP_TEXT:
+                    try:
+                        return json.loads(payload.decode("utf-8", errors="ignore"))
+                    except json.JSONDecodeError:
+                        continue
+            return None
+
+        try:
+            if not self._authenticate_session(channel, read_next, force_challenge=bool(self.pin)):
+                return
+            self._register_client(channel)
+            print(f"[Input] Connected (WS): {addr[0]}:{addr[1]}")
+
+            while self._running.is_set():
+                msg = read_next()
+                if msg is None:
+                    break
+                if isinstance(msg, dict):
+                    self._process_authenticated_message(msg, channel)
+        except OSError:
+            pass
+        finally:
+            self._unregister_client(channel)
+            channel.close()
+            self._release_held_inputs()
+
+    def _run_relay_host_loop(self, host_ws_url: str) -> None:
+        while self._running.is_set():
+            sock: socket.socket | None = None
+            channel: _ClientChannel | None = None
+            try:
+                sock = _ws_connect_outbound(host_ws_url, timeout=10.0)
+                send_lock = threading.Lock()
+
+                def ws_send_masked(txt: str):
+                    frame = pc_relay_server.ws_encode_frame(
+                        pc_relay_server.OP_TEXT, txt.encode("utf-8"), mask=True
+                    )
+                    with send_lock:
+                        sock.sendall(frame)
+
+                channel = _ClientChannel(
+                    send_fn=ws_send_masked,
+                    close_fn=sock.close,
+                    peer_desc="relay",
+                    is_remote=True,
+                )
+                print(f"[Relay] Connected to rendezvous room {self._relay_room}")
+
+                pending_nonce: str | None = None
+                authed = False
+
+                while self._running.is_set():
+                    try:
+                        frame = pc_relay_server.ws_read_frame(sock, max_size=MAX_MESSAGE_BYTES)
+                    except ValueError:
+                        break
+                    if frame is None:
+                        break
+                    opcode, payload = frame
+                    if opcode == pc_relay_server.OP_CLOSE:
+                        break
+                    if opcode == pc_relay_server.OP_PING:
+                        with send_lock:
+                            sock.sendall(
+                                pc_relay_server.ws_encode_frame(pc_relay_server.OP_PONG, payload, mask=True)
+                            )
+                        continue
+                    if opcode == pc_relay_server.OP_PONG:
+                        continue
+                    if opcode != pc_relay_server.OP_TEXT:
+                        continue
+                    try:
+                        msg = json.loads(payload.decode("utf-8", errors="ignore"))
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(msg, dict):
+                        continue
+
+                    mtype = msg.get("type", "")
+                    if mtype == "hello":
+                        authed = False
+                        self._unregister_client(channel)
+                        pending_nonce = secrets.token_hex(16)
+                        channel.send_json({"type": "auth_challenge", "nonce": pending_nonce})
+                        continue
+                    if mtype == "auth_response":
+                        if pending_nonce and self._verify_hmac(pending_nonce, str(msg.get("hmac", ""))):
+                            pending_nonce = None
+                            authed = True
+                            self._register_client(channel)
+                            channel.send_json(self._build_ack(True, ""))
+                        else:
+                            pending_nonce = None
+                            authed = False
+                            channel.send_json(self._build_ack(False, "Invalid pairing token"))
+                        continue
+
+                    if authed:
+                        self._process_authenticated_message(msg, channel)
+            except Exception:
+                pass
+            finally:
+                if channel is not None:
+                    self._unregister_client(channel)
+                    channel.close()
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+            if self._running.is_set():
+                time.sleep(2.0)
+
+    def _process_authenticated_message(self, msg: dict, channel: _ClientChannel) -> None:
+        msg_type = msg.get("type", "")
+        if msg_type == "ping":
+            channel.send_json({"type": "pong"})
+            return
+        if msg_type == "media_action":
+            player = str(msg.get("player", "auto"))
+            action = str(msg.get("action", ""))
+            self.media_helper.handle_media_action(player, action)
+            return
+        if msg_type == "get_now_playing":
+            np = self.media_helper.get_now_playing(force_artwork=True)
+            channel.send_json(np)
+            vol = self.media_helper.get_volume()
+            channel.send_json(vol)
+            return
+        if msg_type == "get_volume":
+            vol = self.media_helper.get_volume()
+            channel.send_json(vol)
+            return
+        if msg_type == "set_volume":
+            lvl = msg.get("level") if "level" in msg and msg.get("level") is not None else None
+            mut = msg.get("muted") if "muted" in msg and msg.get("muted") is not None else None
+            if lvl is None and mut is None:
+                return
+            vol = self.media_helper.set_volume(level=lvl, muted=mut)
+            self.broadcast_message(vol)
+            return
+        if msg_type == "presentation_action":
+            mode = str(msg.get("mode", "powerpoint"))
+            action = str(msg.get("action", ""))
+            slide_info = self.media_helper.handle_presentation_action(mode, action)
+            channel.send_json(slide_info)
+            return
+        if msg_type == "spotlight":
+            state_msg = self.spotlight.update(msg)
+            channel.send_json(state_msg)
+            return
+        if msg_type == "list_pc_apps":
+            channel.send_json({"type": "pc_apps", "apps": self.app_catalog.list_apps()})
+            return
+        if msg_type == "launch_pc_app":
+            res = self.app_catalog.launch(str(msg.get("appId", "")))
+            channel.send_json(res)
+            return
+        if msg_type == "power_action":
+            res = execute_power_action(
+                action=str(msg.get("action", "")),
+                confirm=(msg.get("confirm") is True),
+                platform_name=self.platform_name,
+                dry_run=self.dry_run,
+                executor=self.power_executor,
+            )
+            channel.send_json(res)
+            return
+
+        # Existing §3.1 input events & safe unknown-type ignore
+        dispatch_input_message(msg, self.backend)
+
+    def _release_held_inputs(self):
+        try:
+            self.backend.release_all()
+        except Exception:
+            pass
+        try:
+            self.backend.mouse_up(0)
+        except Exception:
+            pass
+
+    def _build_ack(self, ok: bool, error: str) -> dict:
+        return {
             "type": "hello_ack",
             "ok": ok,
             "name": self.pc_name,
             "platform": self.platform_name,
             "error": error,
         }
-        client.sendall((json.dumps(ack) + "\n").encode("utf-8"))
+
+    def _send_ack(self, client: socket.socket, ok: bool, error: str):
+        client.sendall((json.dumps(self._build_ack(ok, error)) + "\n").encode("utf-8"))
+
+    def build_pair_uri(self, lan_host: str | None = None) -> str:
+        ip = lan_host if lan_host is not None else detect_lan_ipv4()
+        return pc_qr.build_pair_uri(
+            lan_host=ip,
+            port=self.actual_port,
+            token=self.pin,
+            pc_name=self.pc_name,
+            remote_endpoint=self.remote_endpoint,
+        )
 
     def stop(self):
         self._running.clear()
+        if self._tunnel is not None:
+            self._tunnel.stop()
+            self._tunnel = None
+        self.media_helper.stop()
+        self.spotlight.close()
+        with self._clients_lock:
+            clients = list(self._clients)
+            self._clients.clear()
+        for ch in clients:
+            ch.close()
         for s in (self._tcp_sock, self._udp_sock):
             if s is not None:
                 try:
@@ -798,21 +1905,57 @@ class PcInputReceiverServer:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="TvRemote PC Keyboard & Mouse Receiver")
-    parser.add_argument("--port", type=int, default=DEFAULT_INPUT_PORT, help="TCP port (default 50007)")
-    parser.add_argument("--pin", type=str, default="", help="Optional pairing PIN")
+    parser = argparse.ArgumentParser(description="TvRemote PC Keyboard, Mouse & Companion Receiver")
+    parser.add_argument("--port", type=int, default=DEFAULT_INPUT_PORT, help="TCP/WS port (default 50007)")
+    parser.add_argument("--pin", type=str, default="", help="Pairing token/PIN (4-32 URL-safe chars)")
+    parser.add_argument("--rotate-token", action="store_true", help="Generate and save a fresh pairing token")
+    parser.add_argument(
+        "--tunnel",
+        choices=["none", "auto", "cloudflared", "upnp"],
+        default="none",
+        help="Optional zero-account cross-network tunnel",
+    )
+    parser.add_argument("--relay", type=str, default="", help="Optional zero-account relay WebSocket URL (wss://.../ws)")
+    parser.add_argument("--qr-gui", action="store_true", help="Open a Tkinter QR popup window on startup")
+    parser.add_argument("--no-qr", action="store_true", help="Skip printing terminal QR on startup")
     parser.add_argument("--dry-run", action="store_true", help="Log events instead of injecting OS input")
     args = parser.parse_args()
 
+    token = pc_qr.load_or_create_token(pin=args.pin, rotate=args.rotate_token)
     backend = create_backend(dry_run=args.dry_run)
-    server = PcInputReceiverServer(port=args.port, pin=args.pin, backend=backend)
+    server = PcInputReceiverServer(
+        port=args.port,
+        pin=token,
+        backend=backend,
+        tunnel_mode=args.tunnel,
+        relay_url=args.relay,
+        dry_run=args.dry_run,
+    )
     server.start()
-    print(f"TvRemote PC Input Receiver listening on TCP {server.actual_port} ({server.platform_name})")
-    print(f"Auto-discovery responder active on UDP {DISCOVERY_PORT}")
-    if args.pin:
-        print("PIN protection enabled.")
-    print("Press Ctrl+C to stop.")
 
+    lan_ip = detect_lan_ipv4()
+    print(f"TvRemote PC Companion listening on TCP/WS {server.actual_port} ({server.platform_name})")
+    print(f"Auto-discovery responder active on UDP {DISCOVERY_PORT}")
+    print(f"LAN endpoint: {lan_ip or '(unavailable)'}:{server.actual_port}")
+    if server.remote_endpoint:
+        print(f"Cross-network endpoint: {server.remote_endpoint}")
+    elif args.tunnel != "none" and not args.relay:
+        print(f"Cross-network tunnel ({args.tunnel}) unavailable; running on LAN.")
+    print("Pairing token protection enabled (stored locally in ~/.tvremote/receiver_config.json).")
+
+    pair_uri = server.build_pair_uri(lan_host=lan_ip)
+    if not args.no_qr:
+        print("\nScan with TvRemote -> Tools / Devices -> Scan PC QR:\n")
+        print(pc_qr.render_terminal_qr(pair_uri))
+        print("")
+
+    if args.qr_gui:
+        summary = f"{server.pc_name} @ {lan_ip or 'remote'}:{server.actual_port}"
+        if server.remote_endpoint:
+            summary += f"\nRemote: {server.remote_endpoint}"
+        threading.Thread(target=pc_qr.show_qr_window, args=(pair_uri, summary), daemon=True).start()
+
+    print("Press Ctrl+C to stop.")
     try:
         while True:
             threading.Event().wait(1.0)

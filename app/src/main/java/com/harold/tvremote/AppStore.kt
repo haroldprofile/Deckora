@@ -128,6 +128,65 @@ class AppStore(context: Context) {
             prefs.edit().putString("wifi_input_pin", value).apply()
         }
 
+    var wifiInputRemoteEndpoint: String
+        get() = prefs.getString("wifi_input_remote_endpoint", "") ?: ""
+        set(value) {
+            prefs.edit().putString("wifi_input_remote_endpoint", value.trim()).apply()
+        }
+
+    var autoReconnectOnUnlock: Boolean
+        get() = prefs.getBoolean("auto_reconnect_unlock", true)
+        set(value) {
+            prefs.edit().putBoolean("auto_reconnect_unlock", value).apply()
+        }
+
+    fun loadCustomPcShortcuts(): List<CustomPcShortcut> =
+        CustomShortcutCodec.decode(prefs.getString("custom_pc_shortcuts", null))
+
+    fun saveCustomPcShortcuts(shortcuts: List<CustomPcShortcut>) {
+        if (shortcuts.isEmpty()) {
+            prefs.edit().remove("custom_pc_shortcuts").apply()
+        } else {
+            prefs.edit().putString("custom_pc_shortcuts", CustomShortcutCodec.encode(shortcuts)).apply()
+        }
+    }
+
+    var presenterNotes: String
+        get() = prefs.getString("presenter_notes", "") ?: ""
+        set(value) {
+            prefs.edit().putString("presenter_notes", value).apply()
+        }
+
+    var presenterTargetMinutes: Int
+        get() = prefs.getInt("presenter_target_minutes", 10).coerceIn(1, 120)
+        set(value) {
+            prefs.edit().putInt("presenter_target_minutes", value.coerceIn(1, 120)).apply()
+        }
+
+    var selectedMediaProfile: MediaPlayerProfile
+        get() = MediaPlayerProfile.fromWireName(prefs.getString("selected_media_profile", null))
+        set(value) {
+            prefs.edit().putString("selected_media_profile", value.wireName).apply()
+        }
+
+    var radarShowPaired: Boolean
+        get() = prefs.getBoolean("radar_show_paired", true)
+        set(value) {
+            prefs.edit().putBoolean("radar_show_paired", value).apply()
+        }
+
+    var radarShowAvailable: Boolean
+        get() = prefs.getBoolean("radar_show_available", true)
+        set(value) {
+            prefs.edit().putBoolean("radar_show_available", value).apply()
+        }
+
+    var radarCategoryFilter: String
+        get() = prefs.getString("radar_category_filter", "ALL") ?: "ALL"
+        set(value) {
+            prefs.edit().putString("radar_category_filter", value).apply()
+        }
+
     var androidInputReceiverPin: String
         get() = prefs.getString("android_input_receiver_pin", "") ?: ""
         set(value) {

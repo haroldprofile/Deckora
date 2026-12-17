@@ -19,7 +19,9 @@ data class SavedDevice(
     val btAddress: String = "",
     val btMouse: Boolean = false,
     val irRemoteId: String = "",
-    val lastUsedMs: Long = 0L
+    val lastUsedMs: Long = 0L,
+    val port: Int = WifiInputConfig.DEFAULT_PORT,
+    val remoteEndpoint: String = ""
 ) {
     companion object {
         fun wifiId(brand: Brand, host: String): String =
@@ -27,6 +29,9 @@ data class SavedDevice(
 
         fun wifiInputId(host: String, isWifiDirect: Boolean = false): String =
             if (isWifiDirect) "winput:p2p:${host.trim()}" else "winput:lan:${host.trim()}"
+
+        fun wifiInputRemoteId(remoteEndpoint: String): String =
+            "winput:remote:${remoteEndpoint.trim()}"
 
         fun btId(address: String): String =
             "bt:${address.trim().uppercase()}"
@@ -49,6 +54,8 @@ object SavedDeviceCodec {
                 .put("btMouse", d.btMouse)
                 .put("irRemoteId", d.irRemoteId)
                 .put("lastUsedMs", d.lastUsedMs)
+                .put("port", d.port)
+                .put("remoteEndpoint", d.remoteEndpoint)
             if (d.brand != null) {
                 obj.put("brand", d.brand.name)
             }
@@ -82,10 +89,13 @@ object SavedDeviceCodec {
                 val btMouse = obj.optBoolean("btMouse", false)
                 val irRemoteId = obj.optString("irRemoteId", "").trim()
                 val lastUsedMs = obj.optLong("lastUsedMs", 0L)
+                val rawPort = obj.optInt("port", WifiInputConfig.DEFAULT_PORT)
+                val port = if (rawPort in 1..65535) rawPort else WifiInputConfig.DEFAULT_PORT
+                val remoteEndpoint = obj.optString("remoteEndpoint", "").trim()
 
                 val valid = when (type) {
                     SavedDeviceType.WIFI_TV -> brand != null && host.isNotEmpty()
-                    SavedDeviceType.WIFI_INPUT -> host.isNotEmpty()
+                    SavedDeviceType.WIFI_INPUT -> host.isNotEmpty() || remoteEndpoint.isNotEmpty()
                     SavedDeviceType.BLUETOOTH_HID -> btAddress.isNotEmpty()
                     SavedDeviceType.CUSTOM_IR -> irRemoteId.isNotEmpty()
                 }
@@ -101,7 +111,9 @@ object SavedDeviceCodec {
                         btAddress = btAddress,
                         btMouse = btMouse,
                         irRemoteId = irRemoteId,
-                        lastUsedMs = lastUsedMs
+                        lastUsedMs = lastUsedMs,
+                        port = port,
+                        remoteEndpoint = remoteEndpoint
                     )
                 )
             }
