@@ -19,7 +19,11 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import android.hardware.display.DisplayManager
 import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
@@ -30,6 +34,9 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.view.Display
+import android.view.Surface
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,12 +44,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.net.Inet4Address
-import java.net.NetworkInterface
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 /** Shared Compose-observable state for the PC Webcam and Wi-Fi Speaker Foreground Service. */
 object PcToolsState {
@@ -58,6 +68,14 @@ object PcToolsState {
     var frontCamera by mutableStateOf(false)
     var hd720p by mutableStateOf(true)
     var torchOn by mutableStateOf(false)
+    var webcamRotationMode by mutableStateOf(WebcamRotationMode.AUTO)
+    var webcamCameraId by mutableStateOf("")
+    var availableCameras by mutableStateOf<List<WebcamCameraInfo>>(emptyList())
+    var webcamWidth by mutableStateOf(1280)
+    var webcamHeight by mutableStateOf(720)
+    var availableResolutions by mutableStateOf(WebcamCatalog.DEFAULT_FALLBACK_RESOLUTIONS)
+    var webcamFps by mutableStateOf(0)
+        internal set
     var localIp by mutableStateOf("")
         internal set
     var viewerCount by mutableStateOf(0)
@@ -92,6 +110,39 @@ object PcToolsState {
 
     fun videoStreamUrl(port: Int = MjpegHttpServer.DEFAULT_PORT): String =
         "${webcamUrl(port)}/video"
+
+    fun selectedCameraInfo(): WebcamCameraInfo? =
+        availableCameras.firstOrNull { it.cameraId == webcamCameraId }
+            ?: availableCameras.firstOrNull { it.isFront == frontCamera }
+            ?: availableCameras.firstOrNull()
+
+    fun currentCameraLabel(): String =
+        selectedCameraInfo()?.label ?: if (frontCamera) "Front" else "Back"
+
+    fun currentLensRole(): WebcamLensRole =
+        selectedCameraInfo()?.role ?: if (frontCamera) WebcamLensRole.FRONT else WebcamLensRole.MAIN
+
+    fun currentResolutionLabel(): String =
+        availableResolutions.firstOrNull { it.width == webcamWidth && it.height == webcamHeight }?.label
+            ?: WebcamCatalog.labelForSize(webcamWidth, webcamHeight)
+
+    fun selectCamera(camera: WebcamCameraInfo) {
+        webcamCameraId = camera.cameraId
+        frontCamera = camera.isFront
+        if (camera.isFront) torchOn = false
+        val supported = camera.supportedResolutions.ifEmpty { WebcamCatalog.DEFAULT_FALLBACK_RESOLUTIONS }
+        availableResolutions = supported
+        val negotiated = WebcamCatalog.renegotiateResolution(webcamWidth, webcamHeight, supported)
+        webcamWidth = negotiated.width
+        webcamHeight = negotiated.height
+        hd720p = negotiated.height >= 720
+    }
+
+    fun selectResolution(resolution: WebcamResolution) {
+        webcamWidth = resolution.width
+        webcamHeight = resolution.height
+        hd720p = resolution.height >= 720
+    }
 
     @JvmOverloads
     fun refreshLocalIp(context: Context? = null): String {
@@ -264,9 +315,22 @@ class PcWebcamService : Service() {
 
         /** Converts YUV_420_888 planes into tightly packed NV21 bytes respecting strides. */
         internal fun yuv420ToNv21(image: Image): ByteArray {
+            val nv21 = ByteArray(image.width * image.height * 3 / 2)
+            yuv420ToNv21Into(image, nv21)
+            return nv21
+        }
+
+        /** Zero-allocation YUV_420_888 -> NV21 conversion into caller-owned [dst] buffer. */
+        internal fun yuv420ToNv21Into(image: Image, dst: ByteArray): Int {
             val width = image.width
             val height = image.height
-            val nv21 = ByteArray(width * height * 3 / 2)
+            require(width > 0 && height > 0 && width % 2 == 0 && height % 2 == 0) {
+                "Image dimensions must be positive and even: ${width}x${height}"
+            }
+            val expected = width * height * 3 / 2
+            require(dst.size >= expected) {
+                "Destination buffer too small: need $expected, got ${dst.size}"
+            }
 
             val yPlane = image.planes[0]
             val uPlane = image.planes[1]
@@ -274,11 +338,17 @@ class PcWebcamService : Service() {
 
             val yBuf = yPlane.buffer
             val yRowStride = yPlane.rowStride
-            var pos = 0
-            for (row in 0 until height) {
-                yBuf.position(row * yRowStride)
-                yBuf.get(nv21, pos, width)
-                pos += width
+            val ySize = width * height
+            if (yRowStride == width && yBuf.limit() >= ySize) {
+                yBuf.position(0)
+                yBuf.get(dst, 0, ySize)
+            } else {
+                var pos = 0
+                for (row in 0 until height) {
+                    yBuf.position(row * yRowStride)
+                    yBuf.get(dst, pos, width)
+                    pos += width
+                }
             }
 
             val vBuf = vPlane.buffer
@@ -287,26 +357,217 @@ class PcWebcamService : Service() {
             val uRowStride = uPlane.rowStride
             val vPixelStride = vPlane.pixelStride
             val uPixelStride = uPlane.pixelStride
+            val chromaSize = ySize / 2
 
+            val maxCheckIdx = minOf(vBuf.limit() - 1, uBuf.limit())
+            val hasValidNv21Probes = maxCheckIdx > 0 &&
+                intArrayOf(0, 2, chromaSize / 4, chromaSize / 2, chromaSize - 3)
+                    .all { idx -> idx !in 0 until maxCheckIdx || vBuf.get(idx + 1) == uBuf.get(idx) }
+
+            val isSemiPlanarNv21 = vPixelStride == 2 &&
+                uPixelStride == 2 &&
+                vRowStride == width &&
+                uRowStride == width &&
+                vBuf.limit() >= 2 &&
+                uBuf.limit() >= 1 &&
+                vBuf.limit() >= chromaSize - 1 &&
+                uBuf.limit() >= chromaSize - 1 &&
+                hasValidNv21Probes
+
+            if (isSemiPlanarNv21) {
+                vBuf.position(0)
+                val directCopy = minOf(chromaSize, vBuf.limit())
+                vBuf.get(dst, ySize, directCopy)
+                if (directCopy < chromaSize) {
+                    dst[ySize + chromaSize - 1] = uBuf.get(chromaSize - 2)
+                }
+                return expected
+            }
+
+            var pos = ySize
             val chromaHeight = height / 2
             val chromaWidth = width / 2
             for (row in 0 until chromaHeight) {
                 val vRowStart = row * vRowStride
                 val uRowStart = row * uRowStride
                 for (col in 0 until chromaWidth) {
-                    nv21[pos++] = vBuf.get(vRowStart + col * vPixelStride)
-                    nv21[pos++] = uBuf.get(uRowStart + col * uPixelStride)
+                    dst[pos++] = vBuf.get(vRowStart + col * vPixelStride)
+                    dst[pos++] = uBuf.get(uRowStart + col * uPixelStride)
                 }
             }
-            return nv21
+            return expected
+        }
+
+        fun refreshCameraCatalog(context: Context): List<WebcamCameraInfo> {
+            val mgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return emptyList()
+            val list = enumerateCameras(mgr)
+            if (list.isNotEmpty()) {
+                PcToolsState.availableCameras = list
+                val current = PcToolsState.selectedCameraInfo()
+                if (current != null) {
+                    PcToolsState.webcamCameraId = current.cameraId
+                    PcToolsState.frontCamera = current.isFront
+                    val supported = current.supportedResolutions.ifEmpty { WebcamCatalog.DEFAULT_FALLBACK_RESOLUTIONS }
+                    PcToolsState.availableResolutions = supported
+                    val negotiated = WebcamCatalog.renegotiateResolution(
+                        PcToolsState.webcamWidth,
+                        PcToolsState.webcamHeight,
+                        supported
+                    )
+                    PcToolsState.webcamWidth = negotiated.width
+                    PcToolsState.webcamHeight = negotiated.height
+                    PcToolsState.hd720p = negotiated.height >= 720
+                }
+            }
+            return list
+        }
+
+        private fun readSupportedYuvSizes(chars: CameraCharacteristics): List<Pair<Int, Int>> {
+            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return emptyList()
+            val sizes = map.getOutputSizes(ImageFormat.YUV_420_888) ?: return emptyList()
+            return sizes.map { it.width to it.height }
+        }
+
+        private fun buildRawDescriptor(
+            id: String,
+            chars: CameraCharacteristics,
+            physicalCameraId: String?,
+            logicalCameraId: String?
+        ): RawCameraDescriptor {
+            val facing = chars.get(CameraCharacteristics.LENS_FACING) ?: WebcamCatalog.LENS_FACING_BACK
+            val focals = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) ?: floatArrayOf()
+            val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+            val sensorW = sensorSize?.width ?: 0f
+            val sensorH = sensorSize?.height ?: 0f
+            val sensorOri = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            val sizes = readSupportedYuvSizes(chars)
+            return RawCameraDescriptor(
+                cameraId = id,
+                lensFacing = facing,
+                focalLengthsMm = focals,
+                sensorWidthMm = sensorW,
+                sensorHeightMm = sensorH,
+                sensorOrientationDeg = sensorOri,
+                hasFlash = hasFlash,
+                supportedSizes = sizes,
+                physicalCameraId = physicalCameraId,
+                logicalCameraId = logicalCameraId
+            )
+        }
+
+        internal fun enumerateCameras(mgr: CameraManager): List<WebcamCameraInfo> {
+            val cameraIds = try {
+                mgr.cameraIdList
+            } catch (_: Exception) {
+                return emptyList()
+            }
+            val topChars = linkedMapOf<String, CameraCharacteristics>()
+            val physicalToLogical = linkedMapOf<String, String>()
+            val hiddenPhysicalPairs = mutableListOf<Pair<String, String>>()
+            val topSet = cameraIds.toSet()
+
+            for (id in cameraIds) {
+                val chars = try {
+                    mgr.getCameraCharacteristics(id)
+                } catch (_: Exception) {
+                    continue
+                }
+                topChars[id] = chars
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && isLogicalMultiCameraP(chars)) {
+                    for (physId in getPhysicalCameraIdsP(chars)) {
+                        if (physId == id) continue
+                        physicalToLogical.putIfAbsent(physId, id)
+                        if (physId !in topSet) {
+                            hiddenPhysicalPairs += physId to id
+                        }
+                    }
+                }
+            }
+
+            val descriptors = mutableListOf<RawCameraDescriptor>()
+            for ((id, chars) in topChars) {
+                val logicalParent = physicalToLogical[id]
+                descriptors += buildRawDescriptor(
+                    id = id,
+                    chars = chars,
+                    physicalCameraId = if (logicalParent != null) id else null,
+                    logicalCameraId = logicalParent
+                )
+            }
+            for ((physId, logicalId) in hiddenPhysicalPairs) {
+                val physChars = try {
+                    mgr.getCameraCharacteristics(physId)
+                } catch (_: Exception) {
+                    continue
+                }
+                descriptors += buildRawDescriptor(
+                    id = physId,
+                    chars = physChars,
+                    physicalCameraId = physId,
+                    logicalCameraId = logicalId
+                )
+            }
+
+            return WebcamCatalog.classifyLenses(descriptors)
+        }
+
+        @RequiresApi(Build.VERSION_CODES.P)
+        private fun isLogicalMultiCameraP(chars: CameraCharacteristics): Boolean {
+            val caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: return false
+            return CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA in caps
+        }
+
+        @RequiresApi(Build.VERSION_CODES.P)
+        private fun getPhysicalCameraIdsP(chars: CameraCharacteristics): Set<String> =
+            try {
+                chars.physicalCameraIds
+            } catch (_: Exception) {
+                emptySet()
+            }
+
+        @RequiresApi(Build.VERSION_CODES.R)
+        private fun applyClampedZoomRatioR(
+            req: CaptureRequest.Builder,
+            chars: CameraCharacteristics,
+            desiredZoomRatio: Float
+        ) {
+            val range = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) ?: return
+            val clamped = desiredZoomRatio.coerceIn(range.lower, range.upper)
+            req.set(CaptureRequest.CONTROL_ZOOM_RATIO, clamped)
         }
     }
+
+    private data class PendingNv21Frame(
+        val buf: ByteArray,
+        val width: Int,
+        val height: Int,
+        val rotationDeg: Int,
+        val quality: Int,
+        val generation: Long
+    )
 
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private var imageReader: ImageReader? = null
+    private var encodeExecutor: ExecutorService? = null
+    private val slotLock = Any()
+    private var producerBuf = ByteArray(0)
+    private var spareBuf = ByteArray(0)
+    private var pendingSlot: PendingNv21Frame? = null
+    private var encodingBuf = ByteArray(0)
+    private var rotatedBuf = ByteArray(0)
+    private var encoderBusy = false
+    private val jpegOut = ByteArrayOutputStream(128 * 1024)
+    private val cameraGeneration = AtomicLong(0L)
+    private val fpsTracker = MeasuredFpsTracker(1000L)
+    @Volatile
+    private var activeSensorOrientationDeg = 90
+    @Volatile
+    private var activeCameraIsFront = false
+
     private var mjpegServer: MjpegHttpServer? = null
     private var audioReceiver: WifiAudioReceiver? = null
     private var btAudioServer: BluetoothAudioServer? = null
@@ -452,24 +713,177 @@ class PcWebcamService : Service() {
         discoveryResponder = null
     }
 
-    private fun buildHubStatusJson(): String =
-        "{\"viewers\":${PcToolsState.viewerCount}," +
-            "\"front\":${PcToolsState.frontCamera}," +
-            "\"hd720p\":${PcToolsState.hd720p}," +
-            "\"torch\":${PcToolsState.torchOn}," +
-            "\"speakerRunning\":${PcToolsState.speakerRunning}}"
+    private fun currentDisplayRotationDeg(): Int {
+        val rot = try {
+            val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        } catch (_: Exception) {
+            Surface.ROTATION_0
+        }
+        return when (rot) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+    }
 
-    private fun handleHubCommand(action: String): String {
+    private fun findMatchingResolution(raw: String, resolutions: List<WebcamResolution>): WebcamResolution? {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return null
+        resolutions.firstOrNull { it.label.equals(clean, ignoreCase = true) }?.let { return it }
+        val parts = clean.lowercase().split('x')
+        if (parts.size == 2) {
+            val w = parts[0].trim().toIntOrNull()
+            val h = parts[1].trim().toIntOrNull()
+            if (w != null && h != null) {
+                return resolutions.firstOrNull { it.width == w && it.height == h }
+                    ?: WebcamCatalog.renegotiateResolution(w, h, resolutions)
+            }
+        }
+        return null
+    }
+
+    private fun renegotiateTargetLensResolutions(target: WebcamCameraInfo) {
+        val mgr = getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+        val hardwareSizes = if (mgr != null) {
+            try {
+                val chars = mgr.getCameraCharacteristics(target.cameraId)
+                readSupportedYuvSizes(chars)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+        val supported = if (hardwareSizes.isNotEmpty()) {
+            WebcamCatalog.selectSupportedResolutions(hardwareSizes)
+        } else {
+            target.supportedResolutions.ifEmpty { WebcamCatalog.DEFAULT_FALLBACK_RESOLUTIONS }
+        }
+        PcToolsState.availableResolutions = supported
+        val negotiated = WebcamCatalog.renegotiateResolution(
+            PcToolsState.webcamWidth,
+            PcToolsState.webcamHeight,
+            supported
+        )
+        PcToolsState.selectResolution(negotiated)
+    }
+
+    private fun buildHubStatusJson(): String {
+        val camerasArr = JSONArray()
+        for (cam in PcToolsState.availableCameras) {
+            camerasArr.put(
+                JSONObject()
+                    .put("id", cam.cameraId)
+                    .put("label", cam.label)
+                    .put("role", cam.role.name)
+                    .put("isFront", cam.isFront)
+                    .put("hasFlash", cam.hasFlash)
+            )
+        }
+        val resArr = JSONArray()
+        for (res in PcToolsState.availableResolutions) {
+            resArr.put(
+                JSONObject()
+                    .put("width", res.width)
+                    .put("height", res.height)
+                    .put("label", res.label)
+            )
+        }
+        val currentCam = PcToolsState.selectedCameraInfo()
+        val sensorDeg = currentCam?.sensorOrientationDeg ?: activeSensorOrientationDeg
+        val isFront = currentCam?.isFront ?: PcToolsState.frontCamera
+        val rotDeg = WebcamRotationResolver.resolveOutputRotationDeg(
+            mode = PcToolsState.webcamRotationMode,
+            sensorOrientationDeg = sensorDeg,
+            isFront = isFront,
+            deviceDisplayRotationDeg = currentDisplayRotationDeg()
+        )
+        return JSONObject()
+            .put("viewers", PcToolsState.viewerCount)
+            .put("front", PcToolsState.frontCamera)
+            .put("hd720p", PcToolsState.hd720p)
+            .put("torch", PcToolsState.torchOn)
+            .put("speakerRunning", PcToolsState.speakerRunning)
+            .put("cameraId", PcToolsState.webcamCameraId)
+            .put("cameraLabel", PcToolsState.currentCameraLabel())
+            .put("lensRole", PcToolsState.currentLensRole().name)
+            .put("cameras", camerasArr)
+            .put("width", PcToolsState.webcamWidth)
+            .put("height", PcToolsState.webcamHeight)
+            .put("resLabel", PcToolsState.currentResolutionLabel())
+            .put("resolutions", resArr)
+            .put("rotation", PcToolsState.webcamRotationMode.wireValue)
+            .put("rotationDeg", rotDeg)
+            .put("fps", PcToolsState.webcamFps)
+            .toString()
+    }
+
+    private fun handleHubCommand(action: String, params: Map<String, String> = emptyMap()): String {
         var needsCameraRestart = false
         when (action) {
             "flip" -> {
-                PcToolsState.frontCamera = !PcToolsState.frontCamera
-                if (PcToolsState.frontCamera) PcToolsState.torchOn = false
+                if (PcToolsState.availableCameras.isEmpty()) refreshCameraCatalog(this)
+                val wantFront = !PcToolsState.frontCamera
+                val target = if (wantFront) {
+                    PcToolsState.availableCameras.firstOrNull { it.isFront }
+                } else {
+                    PcToolsState.availableCameras.firstOrNull { !it.isFront && it.role == WebcamLensRole.MAIN }
+                        ?: PcToolsState.availableCameras.firstOrNull { !it.isFront }
+                }
+                if (target != null) {
+                    PcToolsState.selectCamera(target)
+                    renegotiateTargetLensResolutions(target)
+                } else {
+                    PcToolsState.frontCamera = wantFront
+                    if (wantFront) PcToolsState.torchOn = false
+                }
                 needsCameraRestart = true
             }
+            "lens" -> {
+                if (PcToolsState.availableCameras.isEmpty()) refreshCameraCatalog(this)
+                val cameras = PcToolsState.availableCameras
+                if (cameras.isNotEmpty()) {
+                    val requestedId = params["id"]?.trim().orEmpty()
+                    val target = if (requestedId.isNotEmpty()) {
+                        cameras.firstOrNull { it.cameraId == requestedId }
+                    } else {
+                        val idx = cameras.indexOfFirst { it.cameraId == PcToolsState.webcamCameraId }
+                        cameras[(idx + 1).mod(cameras.size)]
+                    }
+                    if (target != null && target.cameraId != PcToolsState.webcamCameraId) {
+                        PcToolsState.selectCamera(target)
+                        renegotiateTargetLensResolutions(target)
+                        needsCameraRestart = true
+                    }
+                }
+            }
             "res" -> {
-                PcToolsState.hd720p = !PcToolsState.hd720p
-                needsCameraRestart = true
+                val resolutions = PcToolsState.availableResolutions.ifEmpty { WebcamCatalog.DEFAULT_FALLBACK_RESOLUTIONS }
+                val requested = params["value"]?.trim().orEmpty()
+                val target = if (requested.isNotEmpty()) {
+                    findMatchingResolution(requested, resolutions)
+                } else {
+                    val idx = resolutions.indexOfFirst {
+                        it.width == PcToolsState.webcamWidth && it.height == PcToolsState.webcamHeight
+                    }
+                    resolutions[(idx + 1).mod(resolutions.size)]
+                }
+                if (target != null) {
+                    PcToolsState.selectResolution(target)
+                    needsCameraRestart = true
+                }
+            }
+            "rotate" -> {
+                val raw = params["value"]?.trim().orEmpty()
+                val nextMode = when {
+                    raw.equals("plus90", ignoreCase = true) || raw == "+90" || raw == "90+" ->
+                        PcToolsState.webcamRotationMode.rotateStep90()
+                    raw.isNotEmpty() -> WebcamRotationMode.fromWire(raw) ?: PcToolsState.webcamRotationMode
+                    else -> PcToolsState.webcamRotationMode.nextCycle()
+                }
+                PcToolsState.webcamRotationMode = nextMode
             }
             "torch" -> {
                 if (!PcToolsState.frontCamera) {
@@ -479,9 +893,11 @@ class PcWebcamService : Service() {
             }
         }
         if (needsCameraRestart && PcToolsState.webcamRunning) {
-            cameraHandler?.post {
-                closeCameraOnly()
-                openCamera()
+            mainHandler.post {
+                if (PcToolsState.webcamRunning) {
+                    closeCameraOnly()
+                    openCamera()
+                }
             }
         }
         return buildHubStatusJson()
@@ -550,7 +966,9 @@ class PcWebcamService : Service() {
             onViewersChanged = { PcToolsState.viewerCount = it },
             onError = { PcToolsState.statusMessage = it },
             onStatusJson = { buildHubStatusJson() },
-            onCommand = { handleHubCommand(it) }
+            onCommand = { handleHubCommand(it) },
+            onCompanionZipBytes = { PcCompanionBundle.getOrBuildZipFromContext(this) },
+            onCommandParams = { action, params -> handleHubCommand(action, params) }
         )
         if (!server.start()) return false
         mjpegServer = server
@@ -565,6 +983,16 @@ class PcWebcamService : Service() {
         }
     }
 
+    private fun ensureEncodeExecutor(): ExecutorService {
+        val existing = encodeExecutor
+        if (existing != null && !existing.isShutdown) return existing
+        val created = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "pc-webcam-encode").apply { isDaemon = true }
+        }
+        encodeExecutor = created
+        return created
+    }
+
     private fun startWebcam() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             PcToolsState.statusMessage = "Allow Camera permission first."
@@ -573,27 +1001,97 @@ class PcWebcamService : Service() {
         if (PcToolsState.webcamRunning) return
         acquireWakeLock()
         if (!ensureHttpHubRunning()) return
+        lastFrameMs = 0L
+        fpsTracker.reset()
+        PcToolsState.webcamFps = 0
+        ensureEncodeExecutor()
         PcToolsState.webcamRunning = true
         PcToolsState.statusMessage = "Webcam streaming on ${PcToolsState.videoStreamUrl()}"
         promoteForeground()
         openCamera()
     }
 
+    private fun computeFallbackZoomRatio(
+        mgr: CameraManager,
+        target: WebcamCameraInfo,
+        logicalId: String
+    ): Float? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return try {
+            val mainChars = mgr.getCameraCharacteristics(logicalId)
+            val mainDesc = buildRawDescriptor(logicalId, mainChars, null, null)
+            val mainEquiv = WebcamCatalog.equivalentFocalLength35mm(mainDesc)
+            if (mainEquiv <= 0f) return null
+            val targetChars = mgr.getCameraCharacteristics(target.cameraId)
+            val targetDesc = buildRawDescriptor(target.cameraId, targetChars, target.physicalCameraId, logicalId)
+            val targetEquiv = WebcamCatalog.equivalentFocalLength35mm(targetDesc)
+            if (targetEquiv <= 0f) return null
+            (targetEquiv / mainEquiv).coerceAtLeast(0.1f)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun openCamera() {
         try {
             val mgr = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
-            val desiredFacing = if (PcToolsState.frontCamera) {
-                CameraCharacteristics.LENS_FACING_FRONT
-            } else {
-                CameraCharacteristics.LENS_FACING_BACK
-            }
-            val cameraId = mgr.cameraIdList.firstOrNull { id ->
-                mgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
-            } ?: mgr.cameraIdList.firstOrNull() ?: run {
+            val catalog = enumerateCameras(mgr)
+            if (catalog.isEmpty()) {
                 PcToolsState.statusMessage = "No camera found on this phone."
                 stopWebcam()
                 return
+            }
+            PcToolsState.availableCameras = catalog
+
+            val target = catalog.firstOrNull { it.cameraId == PcToolsState.webcamCameraId }
+                ?: catalog.firstOrNull { it.isFront == PcToolsState.frontCamera }
+                ?: catalog.first()
+            PcToolsState.webcamCameraId = target.cameraId
+            PcToolsState.frontCamera = target.isFront
+            if (target.isFront) PcToolsState.torchOn = false
+
+            renegotiateTargetLensResolutions(target)
+            val width = PcToolsState.webcamWidth
+            val height = PcToolsState.webcamHeight
+            if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) {
+                PcToolsState.statusMessage = "Invalid webcam dimensions ${width}x${height}."
+                stopWebcam()
+                return
+            }
+
+            activeSensorOrientationDeg = target.sensorOrientationDeg
+            activeCameraIsFront = target.isFront
+            lastFrameMs = 0L
+            fpsTracker.reset()
+            PcToolsState.webcamFps = 0
+            val openGen = cameraGeneration.incrementAndGet()
+            synchronized(slotLock) {
+                pendingSlot = null
+            }
+            val executor = ensureEncodeExecutor()
+
+            val topIds = try {
+                mgr.cameraIdList.toSet()
+            } catch (_: Exception) {
+                emptySet()
+            }
+            val openDirectly = target.cameraId in topIds
+            val deviceIdToOpen = if (openDirectly) target.cameraId else (target.logicalCameraId ?: target.cameraId)
+            val physicalSessionId = if (!openDirectly && target.physicalCameraId != null) {
+                target.physicalCameraId
+            } else {
+                null
+            }
+            val fallbackZoomRatio = if (physicalSessionId != null) {
+                computeFallbackZoomRatio(mgr, target, deviceIdToOpen)
+            } else {
+                null
+            }
+            val deviceCharacteristics = try {
+                mgr.getCameraCharacteristics(deviceIdToOpen)
+            } catch (_: Exception) {
+                null
             }
 
             val thread = HandlerThread("pc-webcam-camera").apply { start() }
@@ -601,9 +1099,7 @@ class PcWebcamService : Service() {
             cameraThread = thread
             cameraHandler = handler
 
-            val width = if (PcToolsState.hd720p) 1280 else 640
-            val height = if (PcToolsState.hd720p) 720 else 480
-            val reader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 2)
+            val reader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 3)
             reader.setOnImageAvailableListener({ ir ->
                 val image = try {
                     ir.acquireLatestImage()
@@ -611,14 +1107,59 @@ class PcWebcamService : Service() {
                     null
                 } ?: return@setOnImageAvailableListener
                 try {
+                    if (!PcToolsState.webcamRunning || openGen != cameraGeneration.get()) {
+                        return@setOnImageAvailableListener
+                    }
+                    val imgW = image.width
+                    val imgH = image.height
+                    if (imgW <= 0 || imgH <= 0 || imgW % 2 != 0 || imgH % 2 != 0) {
+                        return@setOnImageAvailableListener
+                    }
+                    val viewers = mjpegServer?.viewerCount ?: 0
+                    val minIntervalMs = if (viewers > 0) 33L else 1000L
                     val now = System.currentTimeMillis()
-                    if (now - lastFrameMs >= 65L) { // ~15 fps cap keeps CPU/battery cool while locked
-                        lastFrameMs = now
-                        val nv21 = yuv420ToNv21(image)
-                        val out = ByteArrayOutputStream()
-                        YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
-                            .compressToJpeg(Rect(0, 0, image.width, image.height), 72, out)
-                        mjpegServer?.publishFrame(out.toByteArray())
+                    if (lastFrameMs != 0L && now - lastFrameMs < minIntervalMs) {
+                        return@setOnImageAvailableListener
+                    }
+                    lastFrameMs = now
+
+                    val required = imgW * imgH * 3 / 2
+                    if (producerBuf.size < required) {
+                        producerBuf = ByteArray(required)
+                    }
+                    yuv420ToNv21Into(image, producerBuf)
+
+                    val rotDeg = WebcamRotationResolver.resolveOutputRotationDeg(
+                        mode = PcToolsState.webcamRotationMode,
+                        sensorOrientationDeg = activeSensorOrientationDeg,
+                        isFront = activeCameraIsFront,
+                        deviceDisplayRotationDeg = currentDisplayRotationDeg()
+                    )
+                    val quality = WebcamQualityPolicy.jpegQualityFor(imgW, imgH)
+
+                    var shouldSubmit = false
+                    synchronized(slotLock) {
+                        val existing = pendingSlot
+                        if (existing != null) {
+                            pendingSlot = PendingNv21Frame(producerBuf, imgW, imgH, rotDeg, quality, openGen)
+                            producerBuf = existing.buf
+                        } else {
+                            pendingSlot = PendingNv21Frame(producerBuf, imgW, imgH, rotDeg, quality, openGen)
+                            producerBuf = if (spareBuf.size >= required) spareBuf else ByteArray(required)
+                            spareBuf = ByteArray(0)
+                        }
+                        if (!encoderBusy) {
+                            encoderBusy = true
+                            shouldSubmit = true
+                        }
+                    }
+
+                    if (shouldSubmit) {
+                        try {
+                            executor.execute { drainEncodeLoop() }
+                        } catch (_: Exception) {
+                            synchronized(slotLock) { encoderBusy = false }
+                        }
                     }
                 } catch (_: Exception) {
                 } finally {
@@ -627,20 +1168,32 @@ class PcWebcamService : Service() {
             }, handler)
             imageReader = reader
 
-            mgr.openCamera(cameraId, object : CameraDevice.StateCallback() {
+            mgr.openCamera(deviceIdToOpen, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    if (openGen != cameraGeneration.get() || !PcToolsState.webcamRunning) {
+                        camera.close()
+                        return
+                    }
                     cameraDevice = camera
-                    createCaptureSession(camera, reader, handler)
+                    createCaptureSession(
+                        camera = camera,
+                        reader = reader,
+                        handler = handler,
+                        characteristics = deviceCharacteristics,
+                        physicalCameraId = physicalSessionId,
+                        fallbackZoomRatio = fallbackZoomRatio,
+                        openGen = openGen
+                    )
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
                     camera.close()
-                    cameraDevice = null
+                    if (cameraDevice === camera) cameraDevice = null
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
-                    cameraDevice = null
+                    if (cameraDevice === camera) cameraDevice = null
                     PcToolsState.statusMessage = "Camera error ($error)."
                 }
             }, handler)
@@ -650,18 +1203,181 @@ class PcWebcamService : Service() {
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun createCaptureSession(camera: CameraDevice, reader: ImageReader, handler: Handler) {
-        try {
-            val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                addTarget(reader.surface)
-                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                if (PcToolsState.torchOn && !PcToolsState.frontCamera) {
-                    set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+    private fun drainEncodeLoop() {
+        while (true) {
+            val frame: PendingNv21Frame?
+            synchronized(slotLock) {
+                val pending = pendingSlot
+                if (pending == null) {
+                    encoderBusy = false
+                    return
                 }
+                pendingSlot = null
+                spareBuf = encodingBuf
+                encodingBuf = pending.buf
+                frame = pending
             }
+            if (frame == null) continue
+            if (!PcToolsState.webcamRunning || frame.generation != cameraGeneration.get()) continue
+
+            try {
+                val required = frame.width * frame.height * 3 / 2
+                val outW: Int
+                val outH: Int
+                val encodeSrc: ByteArray
+                if (frame.rotationDeg == 0) {
+                    encodeSrc = frame.buf
+                    outW = frame.width
+                    outH = frame.height
+                } else {
+                    if (rotatedBuf.size < required) {
+                        rotatedBuf = ByteArray(required)
+                    }
+                    val dims = Nv21Transform.rotateNv21(
+                        src = frame.buf,
+                        dst = rotatedBuf,
+                        width = frame.width,
+                        height = frame.height,
+                        rotationDeg = frame.rotationDeg
+                    )
+                    outW = dims.first
+                    outH = dims.second
+                    encodeSrc = rotatedBuf
+                }
+
+                jpegOut.reset()
+                YuvImage(encodeSrc, ImageFormat.NV21, outW, outH, null)
+                    .compressToJpeg(Rect(0, 0, outW, outH), frame.quality, jpegOut)
+                val jpeg = jpegOut.toByteArray()
+
+                if (PcToolsState.webcamRunning && frame.generation == cameraGeneration.get()) {
+                    mjpegServer?.publishFrame(jpeg)
+                    PcToolsState.webcamFps = fpsTracker.onFrame().roundToInt()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun buildPreviewRequest(
+        camera: CameraDevice,
+        reader: ImageReader,
+        characteristics: CameraCharacteristics?,
+        zoomRatio: Float?
+    ): CaptureRequest.Builder =
+        camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            addTarget(reader.surface)
+            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+            if (PcToolsState.torchOn && !PcToolsState.frontCamera) {
+                set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+            }
+            if (zoomRatio != null && characteristics != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                applyClampedZoomRatioR(this, characteristics, zoomRatio)
+            }
+        }
+
+    private fun createCaptureSession(
+        camera: CameraDevice,
+        reader: ImageReader,
+        handler: Handler,
+        characteristics: CameraCharacteristics?,
+        physicalCameraId: String?,
+        fallbackZoomRatio: Float?,
+        openGen: Long
+    ) {
+        if (physicalCameraId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            createPhysicalCaptureSessionP(
+                camera = camera,
+                reader = reader,
+                handler = handler,
+                characteristics = characteristics,
+                physicalCameraId = physicalCameraId,
+                fallbackZoomRatio = fallbackZoomRatio,
+                openGen = openGen
+            )
+            return
+        }
+        createStandardCaptureSession(camera, reader, handler, characteristics, zoomRatio = null, openGen = openGen)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun createPhysicalCaptureSessionP(
+        camera: CameraDevice,
+        reader: ImageReader,
+        handler: Handler,
+        characteristics: CameraCharacteristics?,
+        physicalCameraId: String,
+        fallbackZoomRatio: Float?,
+        openGen: Long
+    ) {
+        try {
+            val req = buildPreviewRequest(camera, reader, characteristics, zoomRatio = null)
+            val outputConfig = OutputConfiguration(reader.surface).apply {
+                setPhysicalCameraId(physicalCameraId)
+            }
+            val sessionConfig = SessionConfiguration(
+                SessionConfiguration.SESSION_REGULAR,
+                listOf(outputConfig),
+                { command -> handler.post(command) },
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        if (openGen != cameraGeneration.get() || !PcToolsState.webcamRunning) {
+                            session.close()
+                            return
+                        }
+                        captureSession = session
+                        try {
+                            session.setRepeatingRequest(req.build(), null, handler)
+                        } catch (e: Exception) {
+                            PcToolsState.statusMessage = "Camera stream failed: ${e.message}"
+                        }
+                    }
+
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        if (openGen != cameraGeneration.get() || !PcToolsState.webcamRunning) return
+                        createStandardCaptureSession(
+                            camera = camera,
+                            reader = reader,
+                            handler = handler,
+                            characteristics = characteristics,
+                            zoomRatio = fallbackZoomRatio,
+                            openGen = openGen
+                        )
+                    }
+                }
+            )
+            camera.createCaptureSession(sessionConfig)
+        } catch (_: Exception) {
+            if (openGen == cameraGeneration.get() && PcToolsState.webcamRunning) {
+                createStandardCaptureSession(
+                    camera = camera,
+                    reader = reader,
+                    handler = handler,
+                    characteristics = characteristics,
+                    zoomRatio = fallbackZoomRatio,
+                    openGen = openGen
+                )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun createStandardCaptureSession(
+        camera: CameraDevice,
+        reader: ImageReader,
+        handler: Handler,
+        characteristics: CameraCharacteristics?,
+        zoomRatio: Float?,
+        openGen: Long
+    ) {
+        try {
+            val req = buildPreviewRequest(camera, reader, characteristics, zoomRatio)
             camera.createCaptureSession(listOf(reader.surface), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
+                    if (openGen != cameraGeneration.get() || !PcToolsState.webcamRunning) {
+                        session.close()
+                        return
+                    }
                     captureSession = session
                     try {
                         session.setRepeatingRequest(req.build(), null, handler)
@@ -680,6 +1396,10 @@ class PcWebcamService : Service() {
     }
 
     private fun closeCameraOnly() {
+        cameraGeneration.incrementAndGet()
+        synchronized(slotLock) {
+            pendingSlot = null
+        }
         try { captureSession?.close() } catch (_: Exception) {}
         captureSession = null
         try { cameraDevice?.close() } catch (_: Exception) {}
@@ -692,7 +1412,20 @@ class PcWebcamService : Service() {
     }
 
     private fun stopWebcam() {
+        cameraGeneration.incrementAndGet()
+        synchronized(slotLock) {
+            pendingSlot = null
+            encoderBusy = false
+        }
         closeCameraOnly()
+        try {
+            encodeExecutor?.shutdownNow()
+            encodeExecutor?.awaitTermination(150, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+        }
+        encodeExecutor = null
+        fpsTracker.reset()
+        PcToolsState.webcamFps = 0
         PcToolsState.webcamRunning = false
         stopHttpHubIfUnused()
     }
@@ -745,7 +1478,7 @@ class PcWebcamService : Service() {
             PcToolsState.statusMessage = if (RemoteInputAccessibilityService.instance != null) {
                 "Android Input Receiver listening on TCP ${rx.actualPort}"
             } else {
-                "Input Receiver listening on TCP ${rx.actualPort}. Enable 'TV Remote input receiver' in Accessibility settings."
+                "Input Receiver listening on TCP ${rx.actualPort}. Enable 'RemoteHub input receiver' in Accessibility settings."
             }
             promoteForeground()
         }
@@ -1221,7 +1954,7 @@ class PcWebcamService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("TV Remote PC Tools active")
+            .setContentTitle("RemoteHub PC Tools active")
             .setContentText(summary)
             .setOngoing(true)
             .setContentIntent(openIntent)

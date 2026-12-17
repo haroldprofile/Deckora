@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -38,7 +39,7 @@ import kotlin.concurrent.thread
 
 /**
  * In-app MJPEG camera viewer for watching another Android phone running TvRemote Webcam,
- * complete with remote Flip / Resolution / Torch controls over the same HTTP server.
+ * complete with remote Flip / Lens / Resolution / Rotate 90° / Torch controls over the same HTTP server.
  */
 @Composable
 fun MjpegCameraViewer(
@@ -92,14 +93,28 @@ fun MjpegCameraViewer(
         }
     }
 
-    fun sendRemoteCmd(action: String) {
+    fun sendRemoteCmd(query: String) {
         thread(name = "mjpeg-remote-cmd") {
             try {
-                val c = URL("http://$peerIp:$webcamPort/api/cmd?action=$action").openConnection() as HttpURLConnection
+                val c = URL("http://$peerIp:$webcamPort/api/cmd?$query").openConnection() as HttpURLConnection
                 c.requestMethod = "POST"
                 c.connectTimeout = 2500
                 c.readTimeout = 2500
-                c.responseCode
+                if (c.responseCode == 200) {
+                    val body = c.inputStream.bufferedReader().readText()
+                    val obj = try { JSONObject(body) } catch (_: Exception) { null }
+                    if (obj != null) {
+                        val lens = obj.optString("cameraLabel", "").ifBlank {
+                            if (obj.optBoolean("front", false)) "Front" else "Back"
+                        }
+                        val res = obj.optString("resLabel", "").ifBlank {
+                            if (obj.optBoolean("hd720p", true)) "720p" else "480p"
+                        }
+                        val rot = obj.optString("rotation", "auto")
+                        val fps = obj.optInt("fps", 0)
+                        status = "Live · $peerName · $lens · $res · $rot · ${fps}fps"
+                    }
+                }
                 c.disconnect()
             } catch (_: Exception) {
             }
@@ -144,9 +159,13 @@ fun MjpegCameraViewer(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Key3D("Flip cam", Modifier.weight(1f), faceHeight = 36.dp, fontSize = 12.sp) { sendRemoteCmd("flip") }
-            Key3D("720p/480p", Modifier.weight(1f), faceHeight = 36.dp, fontSize = 12.sp) { sendRemoteCmd("res") }
-            Key3D("Torch", Modifier.weight(1f), faceHeight = 36.dp, fontSize = 12.sp) { sendRemoteCmd("torch") }
+            Key3D("Flip cam", Modifier.weight(1f), faceHeight = 36.dp, fontSize = 12.sp) { sendRemoteCmd("action=flip") }
+            Key3D("Lens", Modifier.weight(1f), faceHeight = 36.dp, fontSize = 12.sp) { sendRemoteCmd("action=lens") }
+            Key3D("Quality", Modifier.weight(1f), faceHeight = 36.dp, fontSize = 12.sp) { sendRemoteCmd("action=res") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Key3D("Rotate 90°", Modifier.weight(1f), faceHeight = 36.dp, fontSize = 12.sp) { sendRemoteCmd("action=rotate&value=plus90") }
+            Key3D("Torch", Modifier.weight(1f), faceHeight = 36.dp, fontSize = 12.sp) { sendRemoteCmd("action=torch") }
         }
     }
 }

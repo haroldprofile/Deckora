@@ -210,6 +210,9 @@ fun PcToolsTab(vm: RemoteViewModel) {
     LaunchedEffect(Unit) {
         PcToolsState.refreshLocalIp(ctx)
         vm.refreshBluetoothAudioSupport()
+        if (PcToolsState.availableCameras.isEmpty()) {
+            PcWebcamService.refreshCameraCatalog(ctx)
+        }
     }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -657,7 +660,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
                         text = if (receiverOn) {
                             "Listening on ${phoneIp.ifBlank { "<ip>" }}:${PcToolsState.inputReceiverPort}"
                         } else {
-                            "Let another TvRemote phone control this phone via Wi-Fi / Wi-Fi Direct"
+                            "Let another RemoteHub phone control this phone via Wi-Fi / Wi-Fi Direct"
                         },
                         color = TextDim,
                         fontSize = 12.sp
@@ -734,6 +737,10 @@ fun PcToolsTab(vm: RemoteViewModel) {
                     modifier = Modifier.weight(1f)
                 )
                 Badge3D(
+                    text = if (webcamOn) "${PcToolsState.webcamFps} FPS" else PcToolsState.currentResolutionLabel(),
+                    tone = if (webcamOn && PcToolsState.webcamFps > 0) Accent else KeyBase
+                )
+                Badge3D(
                     text = if (webcamOn) "LIVE · ${PcToolsState.viewerCount}" else "OFF",
                     tone = if (webcamOn) Good else KeyBase
                 )
@@ -744,38 +751,161 @@ fun PcToolsTab(vm: RemoteViewModel) {
                 fontSize = 12.sp
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Key3D(
-                    label = if (PcToolsState.frontCamera) "Front cam" else "Back cam",
-                    modifier = Modifier.weight(1f),
-                    base = if (PcToolsState.frontCamera) Accent else KeyBase,
-                    faceHeight = 40.dp,
-                    fontSize = 12.sp
+            val controlDeckShape = RoundedCornerShape(14.dp)
+            // Lens selector row
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(GlassSurface, controlDeckShape)
+                    .border(1.dp, BorderSubtle, controlDeckShape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PcToolsState.frontCamera = !PcToolsState.frontCamera
-                    if (PcToolsState.frontCamera) PcToolsState.torchOn = false
-                    if (webcamOn) PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_UPDATE_CAMERA)
-                }
-                Key3D(
-                    label = if (PcToolsState.hd720p) "720p HD" else "480p SD",
-                    modifier = Modifier.weight(1f),
-                    base = if (PcToolsState.hd720p) Accent else KeyBase,
-                    faceHeight = 40.dp,
-                    fontSize = 12.sp
-                ) {
-                    PcToolsState.hd720p = !PcToolsState.hd720p
-                    if (webcamOn) PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_UPDATE_CAMERA)
-                }
-                Key3D(
-                    label = if (PcToolsState.torchOn) "Torch ON" else "Torch",
-                    modifier = Modifier.weight(1f),
-                    base = if (PcToolsState.torchOn) Warn else KeyBase,
-                    faceHeight = 40.dp,
-                    fontSize = 12.sp
-                ) {
+                    Text(
+                        text = "Lens · ${PcToolsState.currentCameraLabel()}",
+                        color = TextDim,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     if (!PcToolsState.frontCamera) {
-                        PcToolsState.torchOn = !PcToolsState.torchOn
-                        if (webcamOn) PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_UPDATE_CAMERA)
+                        Key3D(
+                            label = if (PcToolsState.torchOn) "Torch ON" else "Torch",
+                            modifier = Modifier.width(86.dp),
+                            base = if (PcToolsState.torchOn) Warn else KeyBase,
+                            faceHeight = 30.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            fontSize = 11.sp
+                        ) {
+                            PcToolsState.torchOn = !PcToolsState.torchOn
+                            if (webcamOn) PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_UPDATE_CAMERA)
+                        }
+                    }
+                }
+                val cameras = PcToolsState.availableCameras
+                if (cameras.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        cameras.forEach { cam ->
+                            val selected = cam.cameraId == PcToolsState.webcamCameraId ||
+                                (PcToolsState.webcamCameraId.isBlank() && cam.isFront == PcToolsState.frontCamera)
+                            Key3D(
+                                label = cam.label,
+                                modifier = Modifier.width(88.dp),
+                                base = if (selected) Accent else KeyBase,
+                                faceHeight = 36.dp,
+                                shape = RoundedCornerShape(10.dp),
+                                fontSize = 11.sp
+                            ) {
+                                PcToolsState.selectCamera(cam)
+                                if (webcamOn) PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_UPDATE_CAMERA)
+                            }
+                        }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Key3D(
+                            label = "Back cam",
+                            modifier = Modifier.weight(1f),
+                            base = if (!PcToolsState.frontCamera) Accent else KeyBase,
+                            faceHeight = 36.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            fontSize = 12.sp
+                        ) {
+                            PcToolsState.frontCamera = false
+                            if (webcamOn) PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_UPDATE_CAMERA)
+                        }
+                        Key3D(
+                            label = "Front cam",
+                            modifier = Modifier.weight(1f),
+                            base = if (PcToolsState.frontCamera) Accent else KeyBase,
+                            faceHeight = 36.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            fontSize = 12.sp
+                        ) {
+                            PcToolsState.frontCamera = true
+                            PcToolsState.torchOn = false
+                            if (webcamOn) PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_UPDATE_CAMERA)
+                        }
+                    }
+                }
+            }
+
+            // Resolution selector row
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(GlassSurface, controlDeckShape)
+                    .border(1.dp, BorderSubtle, controlDeckShape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Resolution · ${PcToolsState.webcamWidth}×${PcToolsState.webcamHeight}",
+                    color = TextDim,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PcToolsState.availableResolutions.forEach { res ->
+                        val selected = res.width == PcToolsState.webcamWidth && res.height == PcToolsState.webcamHeight
+                        Key3D(
+                            label = res.label,
+                            modifier = Modifier.weight(1f),
+                            base = if (selected) Accent else KeyBase,
+                            faceHeight = 36.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            fontSize = 11.sp
+                        ) {
+                            PcToolsState.selectResolution(res)
+                            if (webcamOn) PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_UPDATE_CAMERA)
+                        }
+                    }
+                }
+            }
+
+            // Rotation control row
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(GlassSurface, controlDeckShape)
+                    .border(1.dp, BorderSubtle, controlDeckShape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Rotation · ${PcToolsState.webcamRotationMode.label}",
+                    color = TextDim,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    WebcamRotationMode.values().forEach { mode ->
+                        val selected = PcToolsState.webcamRotationMode == mode
+                        Key3D(
+                            label = mode.label,
+                            modifier = Modifier.weight(1f),
+                            base = if (selected) Accent else KeyBase,
+                            faceHeight = 36.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            fontSize = 11.sp
+                        ) {
+                            PcToolsState.webcamRotationMode = mode
+                        }
                     }
                 }
             }
@@ -960,7 +1090,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
                 )
             }
             Text(
-                text = "Watch another Android phone's TvRemote camera or stream your microphone to another phone's Wi-Fi Speaker.",
+                text = "Watch another Android phone's RemoteHub camera or stream your microphone to another phone's Wi-Fi Speaker.",
                 color = TextDim,
                 fontSize = 12.sp
             )
@@ -975,15 +1105,15 @@ fun PcToolsTab(vm: RemoteViewModel) {
                 ) {
                     if (scanningPeers) return@Key3D
                     scanningPeers = true
-                    copiedMessage = "Scanning Wi-Fi for TvRemote phones..."
+                    copiedMessage = "Scanning Wi-Fi for RemoteHub phones..."
                     thread(name = "peer-scan") {
                         val list = PcDiscoveryResponder.scanPeers(skipLocalIp = phoneIp)
                         peers = list
                         scanningPeers = false
                         copiedMessage = if (list.isEmpty()) {
-                            "No other TvRemote phones found. Start Webcam or Speaker on the other phone first."
+                            "No other RemoteHub phones found. Start Webcam or Speaker on the other phone first."
                         } else {
-                            "Found ${list.size} TvRemote phone(s) on Wi-Fi."
+                            "Found ${list.size} RemoteHub phone(s) on Wi-Fi."
                         }
                     }
                 }
