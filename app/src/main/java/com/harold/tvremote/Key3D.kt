@@ -1,6 +1,6 @@
 package com.harold.tvremote
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -23,10 +23,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -96,8 +96,8 @@ internal fun resolveBadgeTextColor(tone: Color, palette: TvPalette): Color {
 }
 
 /**
- * A raised glassmorphic key: translucent beveled face with specular rim highlight and subtle
- * bottom depth ledge. Pressing pushes the face down with haptic feedback.
+ * Flat rounded Deckora button with >= 48dp touch target, clear pressed state (scale + highlight),
+ * and light haptic vibration. Subtle 3D elevation is reserved for the D-pad only.
  */
 @Composable
 fun Key3D(
@@ -111,72 +111,53 @@ fun Key3D(
 ) {
     val palette = LocalTvPalette.current
     val resolvedBase = if (base == Color.Unspecified) KeyBase else base
-    val isDark = palette.isDark
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val depth = 4.dp
-    val travel by animateDpAsState(if (pressed) depth else 0.dp, label = "keyTravel")
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, label = "keyPressScale")
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
     val labelColor = resolveKeyLabelColor(resolvedBase, palette)
-    val faceTop = resolveKeyFaceTop(resolvedBase, palette, labelColor)
-    val sideColor = if (isDark) {
-        lerp(resolvedBase, Color.Black, 0.58f).copy(alpha = 0.92f)
-    } else {
-        lerp(resolvedBase, DepthShadow, 0.55f)
-    }
-    val rimBrush = Brush.verticalGradient(
-        listOf(
-            if (isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.92f),
-            if (isDark) Color.White.copy(alpha = 0.06f) else palette.borderSubtle
-        )
-    )
+    val fillColor = if (pressed) lerp(resolvedBase, Color.White, 0.14f) else resolvedBase
+    val borderColor = if (pressed) palette.accent.copy(alpha = 0.75f) else palette.borderSubtle
 
-    Box(modifier = modifier.height(faceHeight + depth)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(faceHeight)
-                .offset(y = depth)
-                .background(sideColor, shape)
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .height(faceHeight.coerceAtLeast(48.dp))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(fillColor, shape)
+            .border(1.dp, borderColor, shape)
+            .clickable(interactionSource = interaction, indication = null) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                Haptics.vibrateTap(context)
+                onClick()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = labelColor,
+            fontSize = fontSize,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp)
         )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(faceHeight)
-                .offset(y = travel)
-                .clip(shape)
-                .background(Brush.verticalGradient(listOf(faceTop, resolvedBase)), shape)
-                .border(1.dp, rimBrush, shape)
-                .clickable(interactionSource = interaction, indication = null) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    Haptics.vibrateTap(context)
-                    onClick()
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                color = labelColor,
-                fontSize = fontSize,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-        }
     }
 }
 
 /**
- * Frosted glassmorphic card surface with specular top-left rim highlight, translucent gradient,
- * and soft ambient depth shadow.
+ * Clean flat rounded surface card in Deckora's Material 3 dark palette.
  */
 @Composable
 fun Card3D(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 24.dp,
+    cornerRadius: Dp = 20.dp,
     elevated: Boolean = false,
     accentBorder: Color? = null,
     contentPadding: PaddingValues = PaddingValues(16.dp),
@@ -184,39 +165,19 @@ fun Card3D(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val palette = LocalTvPalette.current
-    val isDark = palette.isDark
-    val topColor = if (elevated) GlassSurfaceElevated else GlassSurface
-    val bottomColor = if (elevated) PanelElevated else Panel
-    val rimBrush = Brush.verticalGradient(
-        listOf(
-            accentBorder ?: RimHighlight,
-            accentBorder?.copy(alpha = 0.40f) ?: BorderSubtle
-        )
-    )
-    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.55f) else DepthShadow.copy(alpha = 0.65f)
+    val surfaceColor = if (elevated) PanelElevated else Panel
+    val borderColor = accentBorder?.copy(alpha = 0.55f) ?: BorderSubtle
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = if (elevated) 10.dp else 6.dp,
-                shape = shape,
-                ambientColor = shadowColor,
-                spotColor = shadowColor
-            )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(Brush.verticalGradient(listOf(topColor, bottomColor)), shape)
-                .border(1.dp, rimBrush, shape)
-                .padding(contentPadding),
-            verticalArrangement = verticalArrangement,
-            content = content
-        )
-    }
+            .clip(shape)
+            .background(surfaceColor, shape)
+            .border(1.dp, borderColor, shape)
+            .padding(contentPadding),
+        verticalArrangement = verticalArrangement,
+        content = content
+    )
 }
 
 /**

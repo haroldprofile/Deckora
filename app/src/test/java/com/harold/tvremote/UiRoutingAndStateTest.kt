@@ -8,15 +8,15 @@ import org.junit.Test
 class UiRoutingAndStateTest {
 
     @Test
-    fun allSixAppTabsAndGlobalStatusBarCoordinationAreConsistent() {
+    fun fourDeckoraTabsAndGlobalStatusBarCoordinationAreConsistent() {
         assertEquals(
-            listOf("Remote", "Devices", "Touchpad", "Keyboard", "Tools", "Settings"),
+            listOf("Remote", "Touchpad", "Apps", "Tools"),
             appTabs
         )
-        // Remote tab (0) renders hero header -> hide global StatusBar to avoid double header
+        // Remote tab (0) renders its own top bar with Status chip -> hide global StatusBar to avoid double header
         assertFalse(shouldShowGlobalStatusBar(tab = 0, isFullScreen = false, irSetupOpen = false))
-        // Tabs 1..5 show global StatusBar when not fullscreen and not in IR setup
-        for (tab in 1..5) {
+        // Tabs 1..3 show global StatusBar when not fullscreen and not in IR setup
+        for (tab in 1..3) {
             assertTrue(shouldShowGlobalStatusBar(tab = tab, isFullScreen = false, irSetupOpen = false))
             assertFalse(shouldShowGlobalStatusBar(tab = tab, isFullScreen = true, irSetupOpen = false))
             assertFalse(shouldShowGlobalStatusBar(tab = tab, isFullScreen = false, irSetupOpen = true))

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -99,11 +100,9 @@ val LocalRotateUi180 = compositionLocalOf { false }
 
 internal val appTabs = listOf(
     "Remote",
-    "Devices",
     "Touchpad",
-    "Keyboard",
-    "Tools",
-    "Settings"
+    "Apps",
+    "Tools"
 )
 
 internal fun shouldShowGlobalStatusBar(tab: Int, isFullScreen: Boolean, irSetupOpen: Boolean): Boolean =
@@ -112,9 +111,15 @@ internal fun shouldShowGlobalStatusBar(tab: Int, isFullScreen: Boolean, irSetupO
 @Composable
 fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
     var tab by rememberSaveable { mutableStateOf(0) }
+    var activeOverlay by rememberSaveable { mutableStateOf("") } // "", "devices", "settings"
+    var touchpadSubMode by rememberSaveable { mutableStateOf(0) } // 0 = Touchpad, 1 = Keyboard
     var showQrScanner by remember { mutableStateOf(false) }
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    BackHandler(enabled = activeOverlay.isNotEmpty() && !showQrScanner && vm.irSetupState == null) {
+        activeOverlay = ""
+    }
 
     val isFullScreen = vm.fullScreenMode != FullScreenMode.NONE
     val landscapeFullScreen = isLandscapeFullScreenMode(vm.fullScreenMode)
@@ -164,8 +169,18 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                 topBar = {
                     if (!isFullScreen) {
                         Column(modifier = Modifier.statusBarsPadding()) {
-                            if (shouldShowGlobalStatusBar(tab, isFullScreen, vm.irSetupState != null)) {
-                                StatusBar(vm, tabTitle = appTabs.getOrElse(tab) { "Deckora" })
+                            if (activeOverlay.isNotEmpty() && vm.irSetupState == null) {
+                                OverlayTopBar(
+                                    title = if (activeOverlay == "devices") "Devices & Radar" else "Settings",
+                                    onBack = { activeOverlay = "" }
+                                )
+                            } else if (shouldShowGlobalStatusBar(tab, isFullScreen, vm.irSetupState != null)) {
+                                StatusBar(
+                                    vm = vm,
+                                    tabTitle = appTabs.getOrElse(tab) { "Deckora" },
+                                    onSwitchDevice = { activeOverlay = "devices" },
+                                    onOpenSettings = { activeOverlay = "settings" }
+                                )
                             }
                             if (vm.notice.isNotEmpty()) {
                                 val noticeShape = RoundedCornerShape(14.dp)
@@ -192,7 +207,7 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                     }
                 },
                 bottomBar = {
-                    if (!isFullScreen && vm.irSetupState == null) {
+                    if (!isFullScreen && vm.irSetupState == null && activeOverlay.isEmpty()) {
                         GlassFloatingNavBar(
                             tabs = appTabs,
                             selectedIndex = tab,
@@ -233,22 +248,55 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                         vm.fullScreenMode == FullScreenMode.KEYBOARD_TOUCHPAD -> FullScreenKeyboardTouchpad(vm)
                         vm.fullScreenMode == FullScreenMode.TOUCHPAD -> FullScreenTouchpad(vm)
                         vm.irSetupState != null -> IrSetupScreen(vm)
+                        activeOverlay == "devices" -> MyDevicePanel(
+                            vm = vm,
+                            onScanPcQr = { showQrScanner = true }
+                        )
+                        activeOverlay == "settings" -> SettingsTab(vm)
                         else -> when (tab) {
                             0 -> RemoteTab(
                                 vm = vm,
-                                onOpenDevices = { tab = 1 },
-                                onOpenSettings = { tab = 5 },
-                                onOpenTools = { tab = 4 },
+                                onOpenDevices = { activeOverlay = "devices" },
+                                onOpenSettings = { activeOverlay = "settings" },
+                                onOpenTools = { tab = 3 },
+                                onOpenKeyboard = {
+                                    touchpadSubMode = 1
+                                    tab = 1
+                                },
                                 onScanPcQr = { showQrScanner = true }
                             )
-                            1 -> MyDevicePanel(
+                            1 -> Column(modifier = Modifier.fillMaxSize()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Key3D(
+                                        label = "Touchpad",
+                                        modifier = Modifier.weight(1f),
+                                        base = if (touchpadSubMode == 0) Accent else KeyBase,
+                                        faceHeight = 48.dp,
+                                        fontSize = 13.sp
+                                    ) { touchpadSubMode = 0 }
+                                    Key3D(
+                                        label = "Keyboard",
+                                        modifier = Modifier.weight(1f),
+                                        base = if (touchpadSubMode == 1) Accent else KeyBase,
+                                        faceHeight = 48.dp,
+                                        fontSize = 13.sp
+                                    ) { touchpadSubMode = 1 }
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (touchpadSubMode == 0) TouchpadTab(vm) else KeyboardTab(vm)
+                                }
+                            }
+                            2 -> AppsTab(
                                 vm = vm,
-                                onScanPcQr = { showQrScanner = true }
+                                onOpenSettings = { activeOverlay = "settings" },
+                                onOpenDevices = { activeOverlay = "devices" }
                             )
-                            2 -> TouchpadTab(vm)
-                            3 -> KeyboardTab(vm)
-                            4 -> PcToolsTab(vm)
-                            else -> SettingsTab(vm)
+                            else -> PcToolsTab(vm)
                         }
                     }
                 }
@@ -389,7 +437,41 @@ fun PairingDialog(vm: RemoteViewModel) {
 }
 
 @Composable
-fun StatusBar(vm: RemoteViewModel, tabTitle: String = "Deckora") {
+private fun OverlayTopBar(title: String, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Key3D(
+            label = "← Back",
+            modifier = Modifier.width(96.dp),
+            base = KeyBase,
+            faceHeight = 48.dp,
+            fontSize = 13.sp,
+            onClick = onBack
+        )
+        Text(
+            text = title,
+            color = TextMain,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+fun StatusBar(
+    vm: RemoteViewModel,
+    tabTitle: String = "Deckora",
+    onSwitchDevice: () -> Unit = { vm.connect() },
+    onOpenSettings: () -> Unit = {}
+) {
     val dot = when {
         vm.connected -> Good
         vm.status.startsWith("Failed") ||
@@ -398,34 +480,34 @@ fun StatusBar(vm: RemoteViewModel, tabTitle: String = "Deckora") {
             vm.status == "IR mode required" -> Danger
         else -> Warn
     }
+    val deviceChipTitle = when (vm.connectionMode) {
+        ConnectionMode.WIFI -> "${vm.brand.label} · Wi-Fi"
+        ConnectionMode.WIFI_INPUT -> "${vm.wifiInputTarget.label} · ${vm.wifiInputTransport.label}"
+        ConnectionMode.BLUETOOTH -> "Bluetooth HID"
+        ConnectionMode.IR -> vm.selectedCustomIrRemote?.name ?: "${vm.irProfile.brand} · IR"
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(tabTitle, color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(tabTitle, color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.weight(1f))
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)))
-                .border(1.dp, GlassBorder, RoundedCornerShape(50))
-                .clickable { vm.connect() }
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(modifier = Modifier.size(9.dp).background(dot, CircleShape))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = vm.status,
-                color = TextMain,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 185.dp)
-            )
+        GlassPillSelector(
+            title = deviceChipTitle,
+            subtitle = vm.status,
+            statusColor = dot,
+            onClick = onSwitchDevice
+        )
+        GlassCircleButton(
+            onClick = onOpenSettings,
+            size = 48.dp,
+            glowColor = SecondaryAccent,
+            contentDescription = "Settings"
+        ) { tint ->
+            NavTabIcon(index = 99, tint = tint)
         }
     }
 }
@@ -438,6 +520,7 @@ private fun NavTabIcon(index: Int, tint: Color) {
         val h = size.height
         when (index) {
             0 -> {
+                // Remote
                 drawRoundRect(
                     color = tint,
                     topLeft = Offset(w * 0.23f, h * 0.08f),
@@ -450,19 +533,7 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 drawLine(tint, Offset(w * 0.50f, h * 0.40f), Offset(w * 0.50f, h * 0.68f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
             }
             1 -> {
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(w * 0.10f, h * 0.16f),
-                    size = Size(w * 0.80f, h * 0.54f),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                    style = stroke
-                )
-                drawLine(tint, Offset(w * 0.50f, h * 0.70f), Offset(w * 0.50f, h * 0.84f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.28f, h * 0.84f), Offset(w * 0.72f, h * 0.84f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
-                drawCircle(color = tint, radius = 1.6.dp.toPx(), center = Offset(w * 0.34f, h * 0.43f))
-                drawCircle(color = tint, radius = 1.6.dp.toPx(), center = Offset(w * 0.66f, h * 0.43f))
-            }
-            2 -> {
+                // Touchpad
                 drawRoundRect(
                     color = tint,
                     topLeft = Offset(w * 0.10f, h * 0.14f),
@@ -484,23 +555,17 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 }
                 drawPath(path = cursor, color = tint)
             }
-            3 -> {
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(w * 0.08f, h * 0.20f),
-                    size = Size(w * 0.84f, h * 0.60f),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                    style = stroke
-                )
-                val dotR = 1.1.dp.toPx()
-                for (col in 0..3) {
-                    val x = w * (0.24f + col * 0.173f)
-                    drawCircle(tint, dotR, Offset(x, h * 0.37f))
-                    drawCircle(tint, dotR, Offset(x, h * 0.52f))
-                }
-                drawLine(tint, Offset(w * 0.28f, h * 0.66f), Offset(w * 0.72f, h * 0.66f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+            2 -> {
+                // Apps (2x2 rounded grid)
+                val cell = w * 0.34f
+                val r = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                drawRoundRect(tint, Offset(w * 0.10f, h * 0.10f), Size(cell, cell), r, style = stroke)
+                drawRoundRect(tint, Offset(w * 0.56f, h * 0.10f), Size(cell, cell), r, style = stroke)
+                drawRoundRect(tint, Offset(w * 0.10f, h * 0.56f), Size(cell, cell), r, style = stroke)
+                drawRoundRect(tint, Offset(w * 0.56f, h * 0.56f), Size(cell, cell), r, style = stroke)
             }
-            4 -> {
+            3 -> {
+                // Tools (webcam / hub lens)
                 val c = Offset(w * 0.50f, h * 0.42f)
                 drawCircle(color = tint, radius = w * 0.30f, center = c, style = stroke)
                 drawCircle(color = tint, radius = w * 0.12f, center = c)
@@ -508,6 +573,7 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 drawLine(tint, Offset(w * 0.28f, h * 0.86f), Offset(w * 0.72f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
             }
             else -> {
+                // Settings gear
                 val c = Offset(w * 0.5f, h * 0.5f)
                 drawCircle(color = tint, radius = w * 0.14f, center = c, style = stroke)
                 drawCircle(color = tint, radius = w * 0.32f, center = c, style = stroke)
