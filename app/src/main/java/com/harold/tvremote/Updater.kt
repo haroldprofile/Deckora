@@ -16,7 +16,7 @@ data class UpdateInfo(val version: String, val apkUrl: String, val notes: String
 object Updater {
     // Change these two if your GitHub user name or repository name is different.
     private const val OWNER = "haroldprofile"
-    private const val REPO = "OmniDeck"
+    private const val REPO = "Deckora"
 
     private val client = OkHttpClient()
 

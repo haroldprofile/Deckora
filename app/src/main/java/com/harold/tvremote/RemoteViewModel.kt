@@ -2202,7 +2202,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 updateText = if (started) {
                     "Opening the installer..."
                 } else {
-                    "Allow installs from OmniDeck in the screen that opened, then tap install again."
+                    "Allow installs from Deckora in the screen that opened, then tap install again."
                 }
             } catch (e: Exception) {
                 updateText = "Update failed: ${e.message}"

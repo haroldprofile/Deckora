@@ -171,7 +171,7 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                     if (!isFullScreen) {
                         Column(modifier = Modifier.statusBarsPadding()) {
                             if (shouldShowGlobalStatusBar(tab, isFullScreen, vm.irSetupState != null)) {
-                                StatusBar(vm, tabTitle = appTabs.getOrElse(tab) { "OmniDeck" })
+                                StatusBar(vm, tabTitle = appTabs.getOrElse(tab) { "Deckora" })
                             }
                             if (vm.notice.isNotEmpty()) {
                                 val noticeShape = RoundedCornerShape(14.dp)
@@ -282,7 +282,7 @@ fun UpdateModalDialog(vm: RemoteViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = if (locked) "Updating OmniDeck" else "Update available",
+                    text = if (locked) "Updating Deckora" else "Update available",
                     color = TextMain,
                     fontWeight = FontWeight.Bold,
                     fontSize = 19.sp
@@ -395,7 +395,7 @@ fun PairingDialog(vm: RemoteViewModel) {
 }
 
 @Composable
-fun StatusBar(vm: RemoteViewModel, tabTitle: String = "OmniDeck") {
+fun StatusBar(vm: RemoteViewModel, tabTitle: String = "Deckora") {
     val dot = when {
         vm.connected -> Good
         vm.status.startsWith("Failed") ||

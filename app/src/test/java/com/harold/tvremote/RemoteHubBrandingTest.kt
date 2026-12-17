@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-class OmniDeckBrandingTest {
+class DeckoraBrandingTest {
 
     private fun resolveRepoFile(relativeFromRepoRoot: String): File {
         val candidates = listOf(
@@ -17,46 +17,46 @@ class OmniDeckBrandingTest {
     }
 
     @Test
-    fun androidManifestAndStringsUseOmniDeckDisplayLabels() {
+    fun androidManifestAndStringsUseDeckoraDisplayLabels() {
         val manifest = resolveRepoFile("app/src/main/AndroidManifest.xml").readText(Charsets.UTF_8)
-        assertTrue(manifest.contains("android:label=\"OmniDeck\""))
+        assertTrue(manifest.contains("android:label=\"Deckora\""))
 
         val strings = resolveRepoFile("app/src/main/res/values/strings.xml").readText(Charsets.UTF_8)
-        assertTrue(strings.contains(">OmniDeck force-rotate<"))
-        assertTrue(strings.contains(">OmniDeck input receiver<"))
+        assertTrue(strings.contains(">Deckora force-rotate<"))
+        assertTrue(strings.contains(">Deckora input receiver<"))
     }
 
     @Test
     fun packageIdsUpdaterAndDeveloperCreditArePreserved() {
         val gradleKts = resolveRepoFile("app/build.gradle.kts").readText(Charsets.UTF_8)
         assertTrue(gradleKts.contains("namespace = \"com.harold.tvremote\""))
-        assertTrue(gradleKts.contains("applicationId = \"com.harold.tvremote\""))
+        assertTrue(gradleKts.contains("applicationId = \"com.harold.deckora\""))
         assertTrue(gradleKts.contains("signingConfigs"))
 
         val settingsTab = resolveRepoFile("app/src/main/java/com/harold/tvremote/SettingsTab.kt").readText(Charsets.UTF_8)
-        assertTrue(settingsTab.contains("title = \"OmniDeck\""))
+        assertTrue(settingsTab.contains("title = \"Deckora\""))
         assertTrue(settingsTab.contains("value = \"Harold Trinidad\""))
 
         val updater = resolveRepoFile("app/src/main/java/com/harold/tvremote/Updater.kt").readText(Charsets.UTF_8)
         assertTrue(updater.contains("OWNER = \"haroldprofile\""))
-        assertTrue(updater.contains("REPO = \"OmniDeck\""))
+        assertTrue(updater.contains("REPO = \"Deckora\""))
 
         val settingsGradle = resolveRepoFile("settings.gradle.kts").readText(Charsets.UTF_8)
         assertTrue(settingsGradle.contains("rootProject.name = \"TvRemote\""))
     }
 
     @Test
-    fun webHubExposesOmniDeckBrandingWhilePreservingWireAndLauncherCompatibility() {
+    fun webHubExposesDeckoraBrandingWhilePreservingWireAndLauncherCompatibility() {
         val index = MjpegHttpServer.indexHtml()
-        assertTrue(index.contains("<title>OmniDeck PC Hub</title>"))
-        assertTrue(index.contains("OmniDeck PC Hub"))
+        assertTrue(index.contains("<title>Deckora PC Hub</title>"))
+        assertTrue(index.contains("Deckora PC Hub"))
         assertTrue(index.contains("TvRemote-Webcam.bat"))
         assertTrue(index.contains("TvRemote-Speaker.bat"))
         assertTrue(index.contains("Start-TvRemote-Input.bat"))
 
         val pair = MjpegHttpServer.pairHtml("192.168.1.42", 8080)
-        assertTrue(pair.contains("<title>OmniDeck Quick PC Setup</title>"))
-        assertTrue(pair.contains("OmniDeck Quick Setup"))
+        assertTrue(pair.contains("<title>Deckora Quick PC Setup</title>"))
+        assertTrue(pair.contains("Deckora Quick Setup"))
         assertTrue(pair.contains("TvRemote-Webcam.bat"))
         assertTrue(pair.contains("TvRemote-Speaker.bat"))
         assertTrue(pair.contains("Start-TvRemote-Input.bat"))

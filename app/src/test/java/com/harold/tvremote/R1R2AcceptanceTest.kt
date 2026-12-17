@@ -291,12 +291,12 @@ class R1R2AcceptanceTest {
         for (action in WidgetAction.values()) {
             val plan = WidgetCommandPlanner.plan(lanDevice, action)
             assertEquals(
-                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening OmniDeck.", lanDevice),
+                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening Deckora.", lanDevice),
                 plan
             )
             val p2pPlan = WidgetCommandPlanner.plan(p2pDevice, action)
             assertEquals(
-                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening OmniDeck.", p2pDevice),
+                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening Deckora.", p2pDevice),
                 p2pPlan
             )
         }

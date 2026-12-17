@@ -12,7 +12,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.harold.tvremote"
+        applicationId = "com.harold.deckora"
         minSdk = 26
         targetSdk = 34
         versionCode = vCode

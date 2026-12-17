@@ -249,7 +249,7 @@ fun SettingsTab(vm: RemoteViewModel) {
 
             GlassSettingsRow(
                 title = "Force rotate app 180°",
-                subtitle = "Flip OmniDeck upside down immediately" + if (vm.forceRotate180) " (ON)" else " (OFF)",
+                subtitle = "Flip Deckora upside down immediately" + if (vm.forceRotate180) " (ON)" else " (OFF)",
                 icon = { tint -> GlassIconRotate(tint) },
                 trailing = {
                     Switch(
@@ -336,7 +336,7 @@ fun SettingsTab(vm: RemoteViewModel) {
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
                         }
-                        Text("Then turn on “OmniDeck force-rotate”.", color = TextDim, fontSize = 12.sp)
+                        Text("Then turn on “Deckora force-rotate”.", color = TextDim, fontSize = 12.sp)
                     }
                     Key3D("Choose apps to force-rotate", Modifier.fillMaxWidth(), base = Accent, faceHeight = 44.dp, fontSize = 13.sp) {
                         canWrite = ForceRotateAccessibilityService.canWriteSettings(context)
@@ -399,7 +399,7 @@ fun SettingsTab(vm: RemoteViewModel) {
         // ----- ABOUT -----
         GlassSettingsGroup("ABOUT") {
             GlassSettingsRow(
-                title = "OmniDeck",
+                title = "Deckora",
                 subtitle = "Control Samsung Tizen & Android/Google TVs, PCs/Phones over Wi-Fi & Wi-Fi Direct, Bluetooth HID, Phone Audio Bridge & IR Blaster.",
                 value = "v${vm.currentVersion()}",
                 icon = { tint -> GlassIconInfo(tint) }
@@ -1146,7 +1146,7 @@ private fun WifiInputEditorContent(vm: RemoteViewModel, onScanPcQr: () -> Unit =
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            "Control a Windows/macOS/Linux PC (run tools/pc_input_receiver.py) or another Android phone running OmniDeck over Wi-Fi, Wi-Fi Direct, or remote tunnel.",
+            "Control a Windows/macOS/Linux PC (run tools/pc_input_receiver.py) or another Android phone running Deckora over Wi-Fi, Wi-Fi Direct, or remote tunnel.",
             color = TextDim,
             fontSize = 12.sp
         )
