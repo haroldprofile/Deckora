@@ -64,23 +64,23 @@ object WidgetCommandPlanner {
         customRemote: CustomIrRemote? = null
     ): WidgetExecutionPlan {
         if (device == null) {
-            return WidgetExecutionPlan.OpenAppPrompt("Save and select a device in TV Remote first.")
+            return WidgetExecutionPlan.OpenAppPrompt("Save and select a device in RemoteHub first.")
         }
         return when (device.type) {
             SavedDeviceType.WIFI_TV -> WidgetExecutionPlan.WifiKey(device, action.remoteKey)
             SavedDeviceType.WIFI_INPUT -> WidgetExecutionPlan.OpenAppPrompt(
-                "Wi-Fi Input requires opening TV Remote.",
+                "Wi-Fi Input requires opening RemoteHub.",
                 device
             )
             SavedDeviceType.BLUETOOTH_HID -> WidgetExecutionPlan.OpenAppPrompt(
-                "Bluetooth HID requires opening TV Remote to stay connected.",
+                "Bluetooth HID requires opening RemoteHub to stay connected.",
                 device
             )
             SavedDeviceType.CUSTOM_IR -> {
                 val buttons = customRemote?.buttons.orEmpty()
                 if (buttons.isEmpty()) {
                     WidgetExecutionPlan.OpenAppPrompt(
-                        "Add buttons to '${device.name}' in TV Remote first.",
+                        "Add buttons to '${device.name}' in RemoteHub first.",
                         device
                     )
                 } else {

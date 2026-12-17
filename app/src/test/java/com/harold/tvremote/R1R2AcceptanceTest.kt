@@ -291,12 +291,12 @@ class R1R2AcceptanceTest {
         for (action in WidgetAction.values()) {
             val plan = WidgetCommandPlanner.plan(lanDevice, action)
             assertEquals(
-                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening TV Remote.", lanDevice),
+                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening RemoteHub.", lanDevice),
                 plan
             )
             val p2pPlan = WidgetCommandPlanner.plan(p2pDevice, action)
             assertEquals(
-                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening TV Remote.", p2pDevice),
+                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening RemoteHub.", p2pDevice),
                 p2pPlan
             )
         }
