@@ -3,6 +3,7 @@ package com.harold.tvremote
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -35,12 +36,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -65,15 +72,29 @@ fun KeyboardTab(vm: RemoteViewModel) {
             .padding(horizontal = 18.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // ----- Full-screen Keyboard + Joystick launcher -----
-        Key3D(
-            label = "Full screen: Keyboard + Joystick",
+        // ----- Full-screen Keyboard launchers (Joystick & Touchpad) -----
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            base = Accent,
-            faceHeight = 48.dp,
-            fontSize = 14.sp
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            vm.setFullScreen(FullScreenMode.KEYBOARD)
+            Key3D(
+                label = "Full screen: Keyboard + Joystick",
+                modifier = Modifier.fillMaxWidth(),
+                base = Accent,
+                faceHeight = 46.dp,
+                fontSize = 14.sp
+            ) {
+                vm.setFullScreen(FullScreenMode.KEYBOARD)
+            }
+            Key3D(
+                label = "Full screen: Keyboard + Touchpad",
+                modifier = Modifier.fillMaxWidth(),
+                base = Accent,
+                faceHeight = 46.dp,
+                fontSize = 14.sp
+            ) {
+                vm.setFullScreen(FullScreenMode.KEYBOARD_TOUCHPAD)
+            }
         }
 
         // ----- Text input panel -----
@@ -217,22 +238,7 @@ fun KeyboardTab(vm: RemoteViewModel) {
  */
 @Composable
 fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
-    var capsOn by remember { mutableStateOf(false) }
     val pcInput = vm.supportsPcInput
-    val shiftOn = (vm.activeModifierBits and HidKeyMap.SHIFT) != 0
-    val ctrlOn = (vm.activeModifierBits and HidKeyMap.CTRL) != 0
-    val altOn = (vm.activeModifierBits and HidKeyMap.ALT) != 0
-    val winOn = (vm.activeModifierBits and HidKeyMap.META) != 0
-    val upper = shiftOn xor capsOn
-
-    fun sendLetterOrSymbol(normal: Char, shifted: Char = normal.uppercaseChar()) {
-        val c = if (normal.isLetter()) {
-            if (upper) normal.uppercaseChar() else normal.lowercaseChar()
-        } else {
-            if (shiftOn) shifted else normal
-        }
-        if (pcInput) vm.sendChar(c) else vm.sendText(c.toString())
-    }
 
     Column(
         modifier = Modifier
@@ -240,7 +246,7 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // ----- Top deck: Exit + Mouse buttons + Volume + Smooth 3D Joystick + Scroll rail -----
+        // ----- Top deck: Exit + Mode switcher + Volume + Mouse buttons + Smooth 3D Joystick + Scroll rail -----
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -261,26 +267,24 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
                 ) {
                     Key3D(
                         label = "← Exit",
-                        modifier = Modifier.width(78.dp),
+                        modifier = Modifier.width(74.dp),
                         base = Danger,
                         faceHeight = 32.dp,
                         shape = RoundedCornerShape(10.dp),
                         fontSize = 11.sp
                     ) { vm.setFullScreen(FullScreenMode.NONE) }
-                    Text(
-                        text = "Keyboard + Joystick",
-                        color = TextMain,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
+                    FullScreenModeSwitcherPill(
+                        currentMode = FullScreenMode.KEYBOARD,
+                        onSelectMode = { vm.setFullScreen(it) }
                     )
                     Spacer(modifier = Modifier.weight(1f))
-                    Key3D("Vol −", Modifier.width(54.dp), faceHeight = 30.dp, shape = RoundedCornerShape(9.dp), fontSize = 10.sp) {
+                    Key3D("Vol −", Modifier.width(52.dp), faceHeight = 30.dp, shape = RoundedCornerShape(9.dp), fontSize = 10.sp) {
                         vm.key(RemoteKey.VOL_DOWN)
                     }
-                    Key3D("Mute", Modifier.width(50.dp), faceHeight = 30.dp, shape = RoundedCornerShape(9.dp), fontSize = 10.sp) {
+                    Key3D("Mute", Modifier.width(48.dp), faceHeight = 30.dp, shape = RoundedCornerShape(9.dp), fontSize = 10.sp) {
                         vm.key(RemoteKey.MUTE)
                     }
-                    Key3D("Vol +", Modifier.width(54.dp), faceHeight = 30.dp, shape = RoundedCornerShape(9.dp), fontSize = 10.sp) {
+                    Key3D("Vol +", Modifier.width(52.dp), faceHeight = 30.dp, shape = RoundedCornerShape(9.dp), fontSize = 10.sp) {
                         vm.key(RemoteKey.VOL_UP)
                     }
                 }
@@ -336,94 +340,189 @@ fun FullScreenKeyboardJoystick(vm: RemoteViewModel) {
             )
         }
 
-        // ----- Full 6-Row Landscape Keyboard -----
-        Column(
+        // ----- Shared Full 6-Row Landscape Keyboard -----
+        FullLandscapeKeyboardGrid(
+            vm = vm,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Row(
-                modifier = Modifier.weight(0.85f).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                FullKey("Esc", 1.1f, base = KeyBase) { vm.sendPcKey(PcKey.ESCAPE) }
-                (1..12).forEach { f ->
-                    FullKey("F$f", 1f) { vm.sendPcKey(PcKey.valueOf("F$f")) }
-                }
-            }
+                .fillMaxWidth()
+        )
+    }
+}
 
-            Row(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+/**
+ * Compact glassmorphic `[Joystick | Touchpad]` segmented mode switcher for full-screen landscape modes.
+ */
+@Composable
+internal fun FullScreenModeSwitcherPill(
+    currentMode: FullScreenMode,
+    onSelectMode: (FullScreenMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalTvPalette.current
+    val pillShape = RoundedCornerShape(50)
+    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val activeTop = resolveKeyFaceTop(palette.accent, palette, Color.White)
+
+    Row(
+        modifier = modifier
+            .height(32.dp)
+            .clip(pillShape)
+            .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, GlassSurface)), pillShape)
+            .border(1.dp, GlassBorder, pillShape)
+            .padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        val options = listOf(
+            "Joystick" to FullScreenMode.KEYBOARD,
+            "Touchpad" to FullScreenMode.KEYBOARD_TOUCHPAD
+        )
+        options.forEach { (label, mode) ->
+            val selected = currentMode == mode
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clip(pillShape)
+                    .then(
+                        if (selected) {
+                            Modifier.background(Brush.verticalGradient(listOf(activeTop, palette.accent)), pillShape)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clickable(role = Role.Button) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        Haptics.vibrateTap(context)
+                        onSelectMode(mode)
+                    }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
             ) {
-                val nums = listOf(
-                    '`' to '~', '1' to '!', '2' to '@', '3' to '#', '4' to '$',
-                    '5' to '%', '6' to '^', '7' to '&', '8' to '*', '9' to '(',
-                    '0' to ')', '-' to '_', '=' to '+'
+                Text(
+                    text = label,
+                    color = if (selected) Color.White else TextDim,
+                    fontSize = 11.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                nums.forEach { (n, s) ->
-                    FullKey(if (shiftOn) s.toString() else n.toString(), 1f) { sendLetterOrSymbol(n, s) }
-                }
-                FullKey("Bksp", 1.7f, base = KeyBase) { vm.sendPcKey(PcKey.BACKSPACE) }
             }
+        }
+    }
+}
 
-            Row(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                FullKey("Tab", 1.4f) { vm.sendPcKey(PcKey.TAB) }
-                "QWERTYUIOP".forEach { ch ->
-                    FullKey(if (upper) ch.toString() else ch.lowercase(), 1f) { sendLetterOrSymbol(ch) }
-                }
-                FullKey(if (shiftOn) "{" else "[", 1f) { sendLetterOrSymbol('[', '{') }
-                FullKey(if (shiftOn) "}" else "]", 1f) { sendLetterOrSymbol(']', '}') }
-                FullKey(if (shiftOn) "|" else "\\", 1.2f) { sendLetterOrSymbol('\\', '|') }
-            }
+/**
+ * Shared 6-row landscape QWERTY + Esc/F1–F12 + Modifiers keyboard grid used by both
+ * [FullScreenKeyboardJoystick] and [FullScreenKeyboardTouchpad].
+ */
+@Composable
+fun FullLandscapeKeyboardGrid(
+    vm: RemoteViewModel,
+    modifier: Modifier = Modifier
+) {
+    var capsOn by remember { mutableStateOf(false) }
+    val pcInput = vm.supportsPcInput
+    val shiftOn = (vm.activeModifierBits and HidKeyMap.SHIFT) != 0
+    val ctrlOn = (vm.activeModifierBits and HidKeyMap.CTRL) != 0
+    val altOn = (vm.activeModifierBits and HidKeyMap.ALT) != 0
+    val winOn = (vm.activeModifierBits and HidKeyMap.META) != 0
+    val upper = shiftOn xor capsOn
 
-            Row(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                FullKey("Caps", 1.6f, base = if (capsOn) Accent else KeyBase) {
-                    capsOn = !capsOn
-                    if (pcInput) vm.sendPcKey(PcKey.CAPS_LOCK)
-                }
-                "ASDFGHJKL".forEach { ch ->
-                    FullKey(if (upper) ch.toString() else ch.lowercase(), 1f) { sendLetterOrSymbol(ch) }
-                }
-                FullKey(if (shiftOn) ":" else ";", 1f) { sendLetterOrSymbol(';', ':') }
-                FullKey(if (shiftOn) "\"" else "'", 1f) { sendLetterOrSymbol('\'', '"') }
-                FullKey("Enter", 1.9f, base = Accent) { vm.key(RemoteKey.ENTER) }
-            }
+    fun sendLetterOrSymbol(normal: Char, shifted: Char = normal.uppercaseChar()) {
+        val c = if (normal.isLetter()) {
+            if (upper) normal.uppercaseChar() else normal.lowercaseChar()
+        } else {
+            if (shiftOn) shifted else normal
+        }
+        if (pcInput) vm.sendChar(c) else vm.sendText(c.toString())
+    }
 
-            Row(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                FullKey("Shift", 1.9f, base = if (shiftOn) Accent else KeyBase) { vm.toggleModifier(PcKey.SHIFT) }
-                "ZXCVBNM".forEach { ch ->
-                    FullKey(if (upper) ch.toString() else ch.lowercase(), 1f) { sendLetterOrSymbol(ch) }
-                }
-                FullKey(if (shiftOn) "<" else ",", 1f) { sendLetterOrSymbol(',', '<') }
-                FullKey(if (shiftOn) ">" else ".", 1f) { sendLetterOrSymbol('.', '>') }
-                FullKey(if (shiftOn) "?" else "/", 1f) { sendLetterOrSymbol('/', '?') }
-                FullKey("Shift", 1.9f, base = if (shiftOn) Accent else KeyBase) { vm.toggleModifier(PcKey.SHIFT) }
+    Column(
+        modifier = modifier.clipToBounds(),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            modifier = Modifier.weight(0.85f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            FullKey("Esc", 1.1f, base = KeyBase) { vm.sendPcKey(PcKey.ESCAPE) }
+            (1..12).forEach { f ->
+                FullKey("F$f", 1f) { vm.sendPcKey(PcKey.valueOf("F$f")) }
             }
+        }
 
-            Row(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                FullKey("Ctrl", 1.2f, base = if (ctrlOn) Accent else KeyBase) { vm.toggleModifier(PcKey.CTRL) }
-                FullKey("Win", 1.1f, base = if (winOn) Accent else KeyBase) { vm.toggleModifier(PcKey.WIN) }
-                FullKey("Alt", 1.1f, base = if (altOn) Accent else KeyBase) { vm.toggleModifier(PcKey.ALT) }
-                FullKey("Space", 4.6f) { sendLetterOrSymbol(' ', ' ') }
-                FullKey("Alt", 1.1f, base = if (altOn) Accent else KeyBase) { vm.toggleModifier(PcKey.ALT) }
-                FullKey("Win", 1.1f, base = if (winOn) Accent else KeyBase) { vm.toggleModifier(PcKey.WIN) }
-                FullKey("Menu", 1.1f) { vm.sendPcKey(PcKey.MENU_KEY) }
-                FullKey("Ctrl", 1.2f, base = if (ctrlOn) Accent else KeyBase) { vm.toggleModifier(PcKey.CTRL) }
+        Row(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            val nums = listOf(
+                '`' to '~', '1' to '!', '2' to '@', '3' to '#', '4' to '$',
+                '5' to '%', '6' to '^', '7' to '&', '8' to '*', '9' to '(',
+                '0' to ')', '-' to '_', '=' to '+'
+            )
+            nums.forEach { (n, s) ->
+                FullKey(if (shiftOn) s.toString() else n.toString(), 1f) { sendLetterOrSymbol(n, s) }
             }
+            FullKey("Bksp", 1.7f, base = KeyBase) { vm.sendPcKey(PcKey.BACKSPACE) }
+        }
+
+        Row(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            FullKey("Tab", 1.4f) { vm.sendPcKey(PcKey.TAB) }
+            "QWERTYUIOP".forEach { ch ->
+                FullKey(if (upper) ch.toString() else ch.lowercase(), 1f) { sendLetterOrSymbol(ch) }
+            }
+            FullKey(if (shiftOn) "{" else "[", 1f) { sendLetterOrSymbol('[', '{') }
+            FullKey(if (shiftOn) "}" else "]", 1f) { sendLetterOrSymbol(']', '}') }
+            FullKey(if (shiftOn) "|" else "\\", 1.2f) { sendLetterOrSymbol('\\', '|') }
+        }
+
+        Row(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            FullKey("Caps", 1.6f, base = if (capsOn) Accent else KeyBase) {
+                capsOn = !capsOn
+                if (pcInput) vm.sendPcKey(PcKey.CAPS_LOCK)
+            }
+            "ASDFGHJKL".forEach { ch ->
+                FullKey(if (upper) ch.toString() else ch.lowercase(), 1f) { sendLetterOrSymbol(ch) }
+            }
+            FullKey(if (shiftOn) ":" else ";", 1f) { sendLetterOrSymbol(';', ':') }
+            FullKey(if (shiftOn) "\"" else "'", 1f) { sendLetterOrSymbol('\'', '"') }
+            FullKey("Enter", 1.9f, base = Accent) { vm.key(RemoteKey.ENTER) }
+        }
+
+        Row(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            FullKey("Shift", 1.9f, base = if (shiftOn) Accent else KeyBase) { vm.toggleModifier(PcKey.SHIFT) }
+            "ZXCVBNM".forEach { ch ->
+                FullKey(if (upper) ch.toString() else ch.lowercase(), 1f) { sendLetterOrSymbol(ch) }
+            }
+            FullKey(if (shiftOn) "<" else ",", 1f) { sendLetterOrSymbol(',', '<') }
+            FullKey(if (shiftOn) ">" else ".", 1f) { sendLetterOrSymbol('.', '>') }
+            FullKey(if (shiftOn) "?" else "/", 1f) { sendLetterOrSymbol('/', '?') }
+            FullKey("Shift", 1.9f, base = if (shiftOn) Accent else KeyBase) { vm.toggleModifier(PcKey.SHIFT) }
+        }
+
+        Row(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            FullKey("Ctrl", 1.2f, base = if (ctrlOn) Accent else KeyBase) { vm.toggleModifier(PcKey.CTRL) }
+            FullKey("Win", 1.1f, base = if (winOn) Accent else KeyBase) { vm.toggleModifier(PcKey.WIN) }
+            FullKey("Alt", 1.1f, base = if (altOn) Accent else KeyBase) { vm.toggleModifier(PcKey.ALT) }
+            FullKey("Space", 4.6f) { sendLetterOrSymbol(' ', ' ') }
+            FullKey("Alt", 1.1f, base = if (altOn) Accent else KeyBase) { vm.toggleModifier(PcKey.ALT) }
+            FullKey("Win", 1.1f, base = if (winOn) Accent else KeyBase) { vm.toggleModifier(PcKey.WIN) }
+            FullKey("Menu", 1.1f) { vm.sendPcKey(PcKey.MENU_KEY) }
+            FullKey("Ctrl", 1.2f, base = if (ctrlOn) Accent else KeyBase) { vm.toggleModifier(PcKey.CTRL) }
         }
     }
 }

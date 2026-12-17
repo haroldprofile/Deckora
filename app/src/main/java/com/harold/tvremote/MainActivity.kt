@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -38,6 +39,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,15 +118,33 @@ internal fun shouldShowGlobalStatusBar(tab: Int, isFullScreen: Boolean, irSetupO
 @Composable
 fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
     var tab by rememberSaveable { mutableStateOf(0) }
+    var showQrScanner by remember { mutableStateOf(false) }
     val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val isFullScreen = vm.fullScreenMode != FullScreenMode.NONE
+    val landscapeFullScreen = isLandscapeFullScreenMode(vm.fullScreenMode)
+    val landscapeRotate180 = isLandscapeRotation180Active(
+        mode = vm.fullScreenMode,
+        forceRotate180 = vm.forceRotate180,
+        rotateUi180 = vm.rotateUi180
+    )
+
+    DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.onAppForegrounded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     SideEffect {
         val activity = view.context as? Activity
         if (activity == null) return@SideEffect
         val targetOrientation = when {
-            vm.fullScreenMode == FullScreenMode.KEYBOARD -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            landscapeFullScreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             vm.fullScreenMode == FullScreenMode.TOUCHPAD -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             vm.forceRotate180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
             vm.rotateUi180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
@@ -191,18 +213,44 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                 if (vm.showUpdateModal && (vm.updateInfo != null || vm.updatingApp)) {
                     UpdateModalDialog(vm)
                 }
-                Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+                if (showQrScanner) {
+                    QrScannerOverlay(
+                        onParsed = { payload ->
+                            showQrScanner = false
+                            vm.applyPairingQrPayload(payload)
+                        },
+                        onDismiss = { showQrScanner = false }
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .padding(padding)
+                        .fillMaxSize()
+                        .then(
+                            if (landscapeRotate180) {
+                                Modifier.graphicsLayer { rotationZ = 180f }
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
                     when {
                         vm.fullScreenMode == FullScreenMode.KEYBOARD -> FullScreenKeyboardJoystick(vm)
+                        vm.fullScreenMode == FullScreenMode.KEYBOARD_TOUCHPAD -> FullScreenKeyboardTouchpad(vm)
                         vm.fullScreenMode == FullScreenMode.TOUCHPAD -> FullScreenTouchpad(vm)
                         vm.irSetupState != null -> IrSetupScreen(vm)
                         else -> when (tab) {
                             0 -> RemoteTab(
                                 vm = vm,
                                 onOpenDevices = { tab = 1 },
-                                onOpenSettings = { tab = 5 }
+                                onOpenSettings = { tab = 5 },
+                                onOpenTools = { tab = 4 },
+                                onScanPcQr = { showQrScanner = true }
                             )
-                            1 -> MyDevicePanel(vm)
+                            1 -> MyDevicePanel(
+                                vm = vm,
+                                onScanPcQr = { showQrScanner = true }
+                            )
                             2 -> TouchpadTab(vm)
                             3 -> KeyboardTab(vm)
                             4 -> PcToolsTab(vm)
