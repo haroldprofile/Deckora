@@ -660,7 +660,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
                         text = if (receiverOn) {
                             "Listening on ${phoneIp.ifBlank { "<ip>" }}:${PcToolsState.inputReceiverPort}"
                         } else {
-                            "Let another RemoteHub phone control this phone via Wi-Fi / Wi-Fi Direct"
+                            "Let another OmniDeck phone control this phone via Wi-Fi / Wi-Fi Direct"
                         },
                         color = TextDim,
                         fontSize = 12.sp
@@ -1090,7 +1090,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
                 )
             }
             Text(
-                text = "Watch another Android phone's RemoteHub camera or stream your microphone to another phone's Wi-Fi Speaker.",
+                text = "Watch another Android phone's OmniDeck camera or stream your microphone to another phone's Wi-Fi Speaker.",
                 color = TextDim,
                 fontSize = 12.sp
             )
@@ -1105,15 +1105,15 @@ fun PcToolsTab(vm: RemoteViewModel) {
                 ) {
                     if (scanningPeers) return@Key3D
                     scanningPeers = true
-                    copiedMessage = "Scanning Wi-Fi for RemoteHub phones..."
+                    copiedMessage = "Scanning Wi-Fi for OmniDeck phones..."
                     thread(name = "peer-scan") {
                         val list = PcDiscoveryResponder.scanPeers(skipLocalIp = phoneIp)
                         peers = list
                         scanningPeers = false
                         copiedMessage = if (list.isEmpty()) {
-                            "No other RemoteHub phones found. Start Webcam or Speaker on the other phone first."
+                            "No other OmniDeck phones found. Start Webcam or Speaker on the other phone first."
                         } else {
-                            "Found ${list.size} RemoteHub phone(s) on Wi-Fi."
+                            "Found ${list.size} OmniDeck phone(s) on Wi-Fi."
                         }
                     }
                 }

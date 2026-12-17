@@ -82,7 +82,7 @@ class MjpegHttpServer(
         fun indexHtml(): String =
             """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RemoteHub PC Hub</title>
+<title>OmniDeck PC Hub</title>
 <style>
 :root{--bg:radial-gradient(circle at top,#132a3e,#090f1d 65%);--text:#e2e8f0;--muted:#94a3b8;--glass:rgba(30,41,59,.68);--glass-border:rgba(148,163,184,.24);--pill-bg:rgba(15,23,42,.65);--stage-bg:rgba(2,6,23,.85);--btn-bg:rgba(30,41,59,.78);--btn-hover:rgba(38,53,77,.92);--btn-fg:#f1f5f9;--btn-shadow:#0b1220;--accent-bg:rgba(19,78,74,.82);--accent-fg:#ccfbf1;--code-fg:#5eead4}
 @media (prefers-color-scheme:light){:root{--bg:radial-gradient(circle at top,#e0f2fe,#f1f5f9 65%);--text:#0f172a;--muted:#475569;--glass:rgba(255,255,255,.72);--glass-border:rgba(15,23,42,.14);--pill-bg:rgba(241,245,249,.82);--stage-bg:rgba(15,23,42,.92);--btn-bg:rgba(255,255,255,.86);--btn-hover:rgba(241,245,249,.98);--btn-fg:#0f172a;--btn-shadow:#cbd5e1;--accent-bg:rgba(204,251,241,.92);--accent-fg:#115e59;--code-fg:#0f766e}}
@@ -107,14 +107,14 @@ code{background:var(--pill-bg);border:1px solid var(--glass-border);padding:2px 
 </style></head>
 <body>
 <div class="bar">
-  <div class="brand"><span class="dot"></span>RemoteHub PC Hub</div>
+  <div class="brand"><span class="dot"></span>OmniDeck PC Hub</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
     <span class="pill" id="camPill">Camera: live</span>
     <span class="pill" id="fpsPill">0 FPS</span>
     <span class="pill" id="spkPill">Wi-Fi Speaker: idle</span>
   </div>
 </div>
-<div class="stage" id="stage"><img id="feed" src="/video" alt="RemoteHub Webcam"/></div>
+<div class="stage" id="stage"><img id="feed" src="/video" alt="OmniDeck Webcam"/></div>
 <div class="control-group" id="lensRow">
   <span class="group-label">Lens</span>
   <button id="btnFlip" class="sm" onclick="cmd('flip')">Flip camera</button>
@@ -221,7 +221,7 @@ refresh(); setInterval(refresh, 2000);
             val host = escapeHtml(phoneIp.trim().ifEmpty { "<phone-ip>" })
             return """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RemoteHub Quick PC Setup</title>
+<title>OmniDeck Quick PC Setup</title>
 <style>
 :root{--bg:radial-gradient(circle at top,#132a3e,#090f1d 65%);--text:#e2e8f0;--body-text:#cbd5e1;--heading:#f8fafc;--muted:#94a3b8;--glass:rgba(30,41,59,.70);--glass-border:rgba(148,163,184,.24);--pill-bg:rgba(15,23,42,.68);--btn-bg:rgba(15,23,42,.78);--btn-fg:#f1f5f9;--accent-bg:rgba(19,78,74,.82);--accent-fg:#ccfbf1;--code-fg:#5eead4}
 @media (prefers-color-scheme:light){:root{--bg:radial-gradient(circle at top,#e0f2fe,#f1f5f9 65%);--text:#0f172a;--body-text:#334155;--heading:#0f172a;--muted:#475569;--glass:rgba(255,255,255,.74);--glass-border:rgba(15,23,42,.14);--pill-bg:rgba(241,245,249,.85);--btn-bg:rgba(255,255,255,.88);--btn-fg:#0f172a;--accent-bg:rgba(204,251,241,.92);--accent-fg:#115e59;--code-fg:#0f766e}}
@@ -243,7 +243,7 @@ a.btn.primary{border-color:#22a99a;background:var(--accent-bg);color:var(--accen
 <body>
 <div class="card">
   <div class="row">
-    <div class="brand"><span class="dot"></span>RemoteHub Quick Setup (Zero Account)</div>
+    <div class="brand"><span class="dot"></span>OmniDeck Quick Setup (Zero Account)</div>
     <span class="pill">Phone Hub: http://$host:$hubPort</span>
   </div>
   <div class="actions" style="margin-top:10px">
@@ -256,8 +256,8 @@ a.btn.primary{border-color:#22a99a;background:var(--accent-bg);color:var(--accen
   <h2>Pair Your PC in Under 1 Minute</h2>
   <ol>
     <li>Download and extract the <strong>PC Companion Bundle (.zip)</strong> below (or use <code>tools\Start-TvRemote-Input.bat</code>), then double-click <code>Start-TvRemote-Input.bat</code> or run <code>python pc_input_receiver.py</code> in a terminal (add <code>--tunnel auto</code> for cross-network access).</li>
-    <li>In RemoteHub on your phone, tap <strong>Scan PC QR</strong> (Devices / Tools / Settings) and point the camera at the QR code shown by the PC receiver.</li>
-    <li>RemoteHub fills the IP, port, and pairing token automatically and connects immediately — no login or account required.</li>
+    <li>In OmniDeck on your phone, tap <strong>Scan PC QR</strong> (Devices / Tools / Settings) and point the camera at the QR code shown by the PC receiver.</li>
+    <li>OmniDeck fills the IP, port, and pairing token automatically and connects immediately — no login or account required.</li>
   </ol>
   <div class="actions">
     <a class="btn primary" href="/">Open Phone Webcam Hub</a>

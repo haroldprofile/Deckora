@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-class RemoteHubBrandingTest {
+class OmniDeckBrandingTest {
 
     private fun resolveRepoFile(relativeFromRepoRoot: String): File {
         val candidates = listOf(
@@ -17,13 +17,13 @@ class RemoteHubBrandingTest {
     }
 
     @Test
-    fun androidManifestAndStringsUseRemoteHubDisplayLabels() {
+    fun androidManifestAndStringsUseOmniDeckDisplayLabels() {
         val manifest = resolveRepoFile("app/src/main/AndroidManifest.xml").readText(Charsets.UTF_8)
-        assertTrue(manifest.contains("android:label=\"RemoteHub\""))
+        assertTrue(manifest.contains("android:label=\"OmniDeck\""))
 
         val strings = resolveRepoFile("app/src/main/res/values/strings.xml").readText(Charsets.UTF_8)
-        assertTrue(strings.contains(">RemoteHub force-rotate<"))
-        assertTrue(strings.contains(">RemoteHub input receiver<"))
+        assertTrue(strings.contains(">OmniDeck force-rotate<"))
+        assertTrue(strings.contains(">OmniDeck input receiver<"))
     }
 
     @Test
@@ -34,29 +34,29 @@ class RemoteHubBrandingTest {
         assertTrue(gradleKts.contains("signingConfigs"))
 
         val settingsTab = resolveRepoFile("app/src/main/java/com/harold/tvremote/SettingsTab.kt").readText(Charsets.UTF_8)
-        assertTrue(settingsTab.contains("title = \"RemoteHub\""))
+        assertTrue(settingsTab.contains("title = \"OmniDeck\""))
         assertTrue(settingsTab.contains("value = \"Harold Trinidad\""))
 
         val updater = resolveRepoFile("app/src/main/java/com/harold/tvremote/Updater.kt").readText(Charsets.UTF_8)
         assertTrue(updater.contains("OWNER = \"haroldprofile\""))
-        assertTrue(updater.contains("REPO = \"TvRemote\""))
+        assertTrue(updater.contains("REPO = \"OmniDeck\""))
 
         val settingsGradle = resolveRepoFile("settings.gradle.kts").readText(Charsets.UTF_8)
         assertTrue(settingsGradle.contains("rootProject.name = \"TvRemote\""))
     }
 
     @Test
-    fun webHubExposesRemoteHubBrandingWhilePreservingWireAndLauncherCompatibility() {
+    fun webHubExposesOmniDeckBrandingWhilePreservingWireAndLauncherCompatibility() {
         val index = MjpegHttpServer.indexHtml()
-        assertTrue(index.contains("<title>RemoteHub PC Hub</title>"))
-        assertTrue(index.contains("RemoteHub PC Hub"))
+        assertTrue(index.contains("<title>OmniDeck PC Hub</title>"))
+        assertTrue(index.contains("OmniDeck PC Hub"))
         assertTrue(index.contains("TvRemote-Webcam.bat"))
         assertTrue(index.contains("TvRemote-Speaker.bat"))
         assertTrue(index.contains("Start-TvRemote-Input.bat"))
 
         val pair = MjpegHttpServer.pairHtml("192.168.1.42", 8080)
-        assertTrue(pair.contains("<title>RemoteHub Quick PC Setup</title>"))
-        assertTrue(pair.contains("RemoteHub Quick Setup"))
+        assertTrue(pair.contains("<title>OmniDeck Quick PC Setup</title>"))
+        assertTrue(pair.contains("OmniDeck Quick Setup"))
         assertTrue(pair.contains("TvRemote-Webcam.bat"))
         assertTrue(pair.contains("TvRemote-Speaker.bat"))
         assertTrue(pair.contains("Start-TvRemote-Input.bat"))

@@ -1478,7 +1478,7 @@ class PcWebcamService : Service() {
             PcToolsState.statusMessage = if (RemoteInputAccessibilityService.instance != null) {
                 "Android Input Receiver listening on TCP ${rx.actualPort}"
             } else {
-                "Input Receiver listening on TCP ${rx.actualPort}. Enable 'RemoteHub input receiver' in Accessibility settings."
+                "Input Receiver listening on TCP ${rx.actualPort}. Enable 'OmniDeck input receiver' in Accessibility settings."
             }
             promoteForeground()
         }
@@ -1954,7 +1954,7 @@ class PcWebcamService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("RemoteHub PC Tools active")
+            .setContentTitle("OmniDeck PC Tools active")
             .setContentText(summary)
             .setOngoing(true)
             .setContentIntent(openIntent)

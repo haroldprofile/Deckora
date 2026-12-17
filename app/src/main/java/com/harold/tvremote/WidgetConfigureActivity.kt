@@ -100,7 +100,7 @@ private fun WidgetConfigureScreen(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("Configure RemoteHub widget", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Configure OmniDeck widget", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
 
             SectionCardPublic("Appearance") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -119,11 +119,11 @@ private fun WidgetConfigureScreen(
             SectionCardPublic("Select saved device") {
                 if (devices.isEmpty()) {
                     Text(
-                        "No saved devices found yet. Open RemoteHub, connect or build a device, and save it in the Devices tab first.",
+                        "No saved devices found yet. Open OmniDeck, connect or build a device, and save it in the Devices tab first.",
                         color = TextDim,
                         fontSize = 13.sp
                     )
-                    Key3D("Open RemoteHub", Modifier.fillMaxWidth(), base = Accent) {
+                    Key3D("Open OmniDeck", Modifier.fillMaxWidth(), base = Accent) {
                         onOpenApp()
                     }
                 } else {

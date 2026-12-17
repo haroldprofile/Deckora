@@ -216,7 +216,7 @@ class AndroidInputReceiver(
                 if (sink == null) {
                     if (!warnedAccessibility) {
                         warnedAccessibility = true
-                        onNotice("Enable 'RemoteHub input receiver' in Android Accessibility settings to receive remote control.")
+                        onNotice("Enable 'OmniDeck input receiver' in Android Accessibility settings to receive remote control.")
                     }
                     continue
                 }

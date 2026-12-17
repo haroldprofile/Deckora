@@ -64,23 +64,23 @@ object WidgetCommandPlanner {
         customRemote: CustomIrRemote? = null
     ): WidgetExecutionPlan {
         if (device == null) {
-            return WidgetExecutionPlan.OpenAppPrompt("Save and select a device in RemoteHub first.")
+            return WidgetExecutionPlan.OpenAppPrompt("Save and select a device in OmniDeck first.")
         }
         return when (device.type) {
             SavedDeviceType.WIFI_TV -> WidgetExecutionPlan.WifiKey(device, action.remoteKey)
             SavedDeviceType.WIFI_INPUT -> WidgetExecutionPlan.OpenAppPrompt(
-                "Wi-Fi Input requires opening RemoteHub.",
+                "Wi-Fi Input requires opening OmniDeck.",
                 device
             )
             SavedDeviceType.BLUETOOTH_HID -> WidgetExecutionPlan.OpenAppPrompt(
-                "Bluetooth HID requires opening RemoteHub to stay connected.",
+                "Bluetooth HID requires opening OmniDeck to stay connected.",
                 device
             )
             SavedDeviceType.CUSTOM_IR -> {
                 val buttons = customRemote?.buttons.orEmpty()
                 if (buttons.isEmpty()) {
                     WidgetExecutionPlan.OpenAppPrompt(
-                        "Add buttons to '${device.name}' in RemoteHub first.",
+                        "Add buttons to '${device.name}' in OmniDeck first.",
                         device
                     )
                 } else {

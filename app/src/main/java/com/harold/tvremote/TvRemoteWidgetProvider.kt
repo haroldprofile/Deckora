@@ -192,7 +192,7 @@ class TvRemoteWidgetProvider : AppWidgetProvider() {
             }
 
             views.setInt(R.id.widget_root, "setBackgroundResource", bgRes)
-            views.setTextViewText(R.id.widget_title, device?.name ?: "RemoteHub")
+            views.setTextViewText(R.id.widget_title, device?.name ?: "OmniDeck")
             views.setTextColor(R.id.widget_title, titleColor)
             val defaultSubtitle = device?.let {
                 when (it.type) {
@@ -205,7 +205,7 @@ class TvRemoteWidgetProvider : AppWidgetProvider() {
                     SavedDeviceType.BLUETOOTH_HID -> "Bluetooth · ${it.btAddress}"
                     SavedDeviceType.CUSTOM_IR -> "Custom IR"
                 }
-            } ?: "Open RemoteHub to save a device"
+            } ?: "Open OmniDeck to save a device"
             views.setTextViewText(R.id.widget_subtitle, subtitleOverride ?: defaultSubtitle)
             views.setTextColor(R.id.widget_subtitle, subtitleColor)
 
