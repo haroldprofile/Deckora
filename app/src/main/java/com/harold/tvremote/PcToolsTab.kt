@@ -911,6 +911,25 @@ fun PcToolsTab(vm: RemoteViewModel) {
             }
 
             Key3D(
+                label = if (PcToolsState.webcamAudioEnabled) "Camera Mic Audio: ON (/audio)" else "Camera Mic Audio: OFF",
+                modifier = Modifier.fillMaxWidth(),
+                base = if (PcToolsState.webcamAudioEnabled) SecondaryAccent else KeyBase,
+                faceHeight = 48.dp,
+                fontSize = 13.sp
+            ) {
+                val next = !PcToolsState.webcamAudioEnabled
+                if (next && ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    permLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                    PcToolsState.webcamAudioEnabled = true
+                } else {
+                    PcToolsState.webcamAudioEnabled = next
+                    if (webcamOn) {
+                        PcWebcamService.sendAction(ctx, PcWebcamService.ACTION_UPDATE_WEBCAM_AUDIO)
+                    }
+                }
+            }
+
+            Key3D(
                 label = if (webcamOn) "Stop PC Webcam" else "Start PC Webcam",
                 modifier = Modifier.fillMaxWidth(),
                 base = if (webcamOn) Danger else Accent,
@@ -977,6 +996,127 @@ fun PcToolsTab(vm: RemoteViewModel) {
                         onSelectPairMode = { qrModePair = it },
                         onRefreshIp = { PcToolsState.refreshLocalIp(ctx) }
                     )
+                }
+            }
+
+            // ----- Hub Access Control (Public / Private PIN / Approve / View-Only / Block) -----
+            val accessShape = RoundedCornerShape(14.dp)
+            val accessMode = PcToolsState.hubAccessMode
+            val hubClients = PcToolsState.connectedHubClients
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(GlassSurface, accessShape)
+                    .border(1.dp, BorderSubtle, accessShape)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Hub Access & Connected Devices", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Badge3D(
+                        text = "${accessMode.label} · ${hubClients.size}",
+                        tone = if (accessMode == HubAccessMode.PRIVATE) SecondaryAccent else Accent
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Key3D(
+                        label = "Public (Open)",
+                        modifier = Modifier.weight(1f),
+                        base = if (accessMode == HubAccessMode.PUBLIC) Accent else KeyBase,
+                        faceHeight = 48.dp,
+                        fontSize = 12.sp
+                    ) { PcToolsState.setAccessMode(HubAccessMode.PUBLIC) }
+                    Key3D(
+                        label = "Private (PIN / Approve)",
+                        modifier = Modifier.weight(1f),
+                        base = if (accessMode == HubAccessMode.PRIVATE) SecondaryAccent else KeyBase,
+                        faceHeight = 48.dp,
+                        fontSize = 12.sp
+                    ) { PcToolsState.setAccessMode(HubAccessMode.PRIVATE) }
+                }
+                if (accessMode == HubAccessMode.PRIVATE) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Access PIN: ${PcToolsState.hubAccessPin}",
+                            color = Accent,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Key3D("New PIN", Modifier.width(104.dp), base = KeyBase, faceHeight = 48.dp, fontSize = 12.sp) {
+                            PcToolsState.regenerateAccessPin()
+                        }
+                    }
+                }
+                if (hubClients.isEmpty()) {
+                    Text("No devices connected to the Web Hub yet.", color = TextDim, fontSize = 11.sp)
+                } else {
+                    hubClients.forEach { client ->
+                        val rowShape = RoundedCornerShape(12.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Panel, rowShape)
+                                .border(
+                                    1.dp,
+                                    if (client.permission == ClientPermission.PENDING) Warn.copy(alpha = 0.7f) else BorderSubtle,
+                                    rowShape
+                                )
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(client.deviceLabel, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(client.ip, color = TextDim, fontSize = 11.sp)
+                                }
+                                Badge3D(
+                                    text = client.permission.label,
+                                    tone = when (client.permission) {
+                                        ClientPermission.FULL_ACCESS -> Good
+                                        ClientPermission.VIEW_ONLY -> SecondaryAccent
+                                        ClientPermission.PENDING -> Warn
+                                        ClientPermission.BLOCKED -> Danger
+                                    }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Key3D(
+                                    label = "Full",
+                                    modifier = Modifier.weight(1f),
+                                    base = if (client.permission == ClientPermission.FULL_ACCESS) Accent else KeyBase,
+                                    faceHeight = 48.dp,
+                                    fontSize = 12.sp
+                                ) { PcToolsState.setClientPermission(client.ip, ClientPermission.FULL_ACCESS) }
+                                Key3D(
+                                    label = "View only",
+                                    modifier = Modifier.weight(1f),
+                                    base = if (client.permission == ClientPermission.VIEW_ONLY) SecondaryAccent else KeyBase,
+                                    faceHeight = 48.dp,
+                                    fontSize = 12.sp
+                                ) { PcToolsState.setClientPermission(client.ip, ClientPermission.VIEW_ONLY) }
+                                Key3D(
+                                    label = "Block",
+                                    modifier = Modifier.weight(1f),
+                                    base = if (client.permission == ClientPermission.BLOCKED) Danger else KeyBase,
+                                    faceHeight = 48.dp,
+                                    fontSize = 12.sp
+                                ) { PcToolsState.setClientPermission(client.ip, ClientPermission.BLOCKED) }
+                            }
+                        }
+                    }
                 }
             }
         }

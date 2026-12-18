@@ -1,20 +1,36 @@
 @echo off
-title TvRemote PC Companion Receiver
+setlocal
+title Deckora PC Companion Receiver
 echo ====================================================
-echo   TvRemote PC Companion (Input, Media, Presenter)
+echo   Deckora PC Companion (Input, Media, Presenter)
 echo ====================================================
 echo.
 
-where python >nul 2>nul
-if errorlevel 1 (
-    echo Python 3 is not installed.
-    echo Download it from https://www.python.org/downloads/ (check "Add Python to PATH").
+set "PYCMD="
+python --version >nul 2>nul
+if not errorlevel 1 set "PYCMD=python"
+if "%PYCMD%"=="" (
+    py -3 --version >nul 2>nul
+    if not errorlevel 1 set "PYCMD=py -3"
+)
+if "%PYCMD%"=="" (
+    echo Python 3 is not installed or not on PATH.
+    echo Download it from https://www.python.org/downloads/ and check "Add Python to PATH".
+    echo.
+    pause
+    exit /b 1
+)
+
+if not exist "%~dp0pc_input_receiver.py" (
+    echo Missing pc_input_receiver.py next to this launcher.
+    echo Make sure you extracted ALL files from pc-companion.zip into a folder first.
+    echo.
     pause
     exit /b 1
 )
 
 if not "%~1"=="" (
-    python "%~dp0pc_input_receiver.py" %*
+    %PYCMD% "%~dp0pc_input_receiver.py" %*
     pause
     exit /b %errorlevel%
 )
@@ -28,19 +44,20 @@ echo.
 choice /c 1234 /n /d 1 /t 8 /m "Select [1-4] (auto-starts [1] in 8s): "
 
 if errorlevel 4 (
-    python "%~dp0pc_input_receiver.py" --rotate-token --qr-gui
+    %PYCMD% "%~dp0pc_input_receiver.py" --rotate-token --qr-gui
     goto :done
 )
 if errorlevel 3 (
-    python "%~dp0pc_input_receiver.py" --tunnel auto --qr-gui
+    %PYCMD% "%~dp0pc_input_receiver.py" --tunnel auto --qr-gui
     goto :done
 )
 if errorlevel 2 (
-    python "%~dp0pc_input_receiver.py" --qr-gui
+    %PYCMD% "%~dp0pc_input_receiver.py" --qr-gui
     goto :done
 )
 
-python "%~dp0pc_input_receiver.py"
+%PYCMD% "%~dp0pc_input_receiver.py"
 
 :done
+echo.
 pause

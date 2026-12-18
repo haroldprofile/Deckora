@@ -31,7 +31,9 @@ class MjpegHttpServer(
     private val onStatusJson: (() -> String)? = null,
     private val onCommand: ((String) -> String?)? = null,
     private val onCompanionZipBytes: (() -> ByteArray?)? = null,
-    private val onCommandParams: ((String, Map<String, String>) -> String?)? = null
+    private val onCommandParams: ((String, Map<String, String>) -> String?)? = null,
+    private val accessController: HubAccessController? = null,
+    private val audioStreamer: WebcamAudioStreamer? = null
 ) {
     private data class FramePacket(val seq: Long, val jpeg: ByteArray)
 
@@ -134,14 +136,19 @@ code{background:var(--pill-bg);border:1px solid var(--glass-border);padding:2px 
 </div>
 <div class="controls">
   <button id="btnTorch" onclick="cmd('torch')">Torch: off</button>
+  <button id="btnAudio" onclick="toggleAudio()">Sound: off</button>
+  <button id="btnRec" onclick="toggleRecord()">Record stream</button>
   <button onclick="goFs()">Fullscreen</button>
   <a class="btn" href="/snapshot" download="tvremote-snapshot.jpg">Save snapshot</a>
   <a class="btn" href="/download/webcam.bat" download="TvRemote-Webcam.bat" style="border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)">Download 1-Click Virtual Webcam (.bat)</a>
   <a class="btn" href="/download/speaker.bat" download="TvRemote-Speaker.bat" style="border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)">Download 1-Click PC Speaker (.bat)</a>
   <a class="btn" href="/download/pc-companion.zip" download="pc-companion.zip" style="border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)">Download PC Companion Bundle (.zip)</a>
 </div>
-<div class="hint">For Windows Camera / Zoom / Meet / Teams: install OBS Studio once (for its free signed Virtual Camera driver), then click <strong>Download 1-Click Virtual Webcam (.bat)</strong> and double-click it — no need to open OBS! For PC keyboard/mouse, media &amp; presenter control, download the <strong>PC Companion Bundle (.zip)</strong>, extract it, and run <code>Start-TvRemote-Input.bat</code>. <a href="/pair" style="color:#22a99a">PC Quick-Pair Guide</a></div>
+<audio id="camAudio" preload="none" style="display:none"></audio>
+<div class="hint" id="hintText">Recordings save directly to this device's Downloads folder (.webm). For Windows Camera / Zoom / Meet / Teams: install OBS Studio once, then click <strong>Download 1-Click Virtual Webcam (.bat)</strong>. For PC keyboard/mouse, media &amp; presenter control, download <strong>PC Companion Bundle (.zip)</strong>, extract it, and run <code>Start-TvRemote-Input.bat</code>. <a href="/pair" style="color:#22a99a">PC Quick-Pair Guide</a></div>
 <script>
+let audioOn = false;
+let recState = null;
 function applyStatus(s){
   const lensName = s.cameraLabel || (s.front ? 'Front' : 'Back');
   const resName = s.resLabel || (s.hd720p ? '720p' : '480p');
@@ -153,6 +160,12 @@ function applyStatus(s){
   const btnTorch = document.getElementById('btnTorch');
   btnTorch.textContent = 'Torch: ' + (s.torch ? 'on' : 'off');
   btnTorch.className = s.torch ? 'on' : '';
+  const viewOnly = s.clientPermission === 'VIEW_ONLY';
+  ['lensRow','resRow','rotRow'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el) el.style.display = viewOnly ? 'none' : '';
+  });
+  btnTorch.style.display = viewOnly ? 'none' : '';
   if(Array.isArray(s.cameras) && s.cameras.length > 0){
     const row = document.getElementById('lensRow');
     row.innerHTML = '<span class="group-label">Lens</span>';
@@ -185,7 +198,9 @@ function applyStatus(s){
 }
 async function refresh(){
   try{
-    const r = await fetch('/api/status'); if(!r.ok) return;
+    const r = await fetch('/api/status');
+    if(r.status === 403){ location.reload(); return; }
+    if(!r.ok) return;
     applyStatus(await r.json());
   }catch(_){}
 }
@@ -202,12 +217,116 @@ async function cmd(action, extra){
     setTimeout(refresh, 300);
   }catch(_){}
 }
+function toggleAudio(){
+  const el = document.getElementById('camAudio');
+  const btn = document.getElementById('btnAudio');
+  audioOn = !audioOn;
+  if(audioOn){
+    el.src = '/audio?t=' + Date.now();
+    el.play().catch(()=>{});
+    btn.textContent = 'Sound: on';
+    btn.className = 'on';
+  } else {
+    el.pause();
+    el.removeAttribute('src');
+    el.load();
+    btn.textContent = 'Sound: off';
+    btn.className = '';
+  }
+}
+function toggleRecord(){
+  const btn = document.getElementById('btnRec');
+  if(recState){
+    clearInterval(recState.timer);
+    recState.recorder.stop();
+    recState = null;
+    btn.textContent = 'Record stream';
+    btn.className = '';
+    return;
+  }
+  const img = document.getElementById('feed');
+  const w = img.naturalWidth || 1280;
+  const h = img.naturalHeight || 720;
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const stream = canvas.captureStream(24);
+  const chunks = [];
+  const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+  const recorder = new MediaRecorder(stream, {mimeType: mime});
+  recorder.ondataavailable = e => { if(e.data && e.data.size > 0) chunks.push(e.data); };
+  recorder.onstop = () => {
+    const blob = new Blob(chunks, {type: 'video/webm'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'deckora-recording-' + new Date().toISOString().replace(/[:.]/g,'-') + '.webm';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  };
+  const timer = setInterval(() => { try{ ctx.drawImage(img, 0, 0, w, h); }catch(_){} }, 42);
+  recorder.start(500);
+  recState = {recorder, timer};
+  btn.textContent = 'Stop & save recording';
+  btn.className = 'on';
+}
 function goFs(){
   const el = document.getElementById('feed');
   if(el.requestFullscreen) el.requestFullscreen();
 }
 refresh(); setInterval(refresh, 2000);
 </script>
+</body></html>"""
+
+        fun accessGateHtml(clientIp: String): String =
+            """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deckora Private Hub — Access Required</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0f172a;color:#f1f5f9;font-family:system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{width:100%;max-width:420px;background:#1e293b;border:1px solid rgba(241,245,249,.16);border-radius:20px;padding:24px;display:flex;flex-direction:column;gap:14px}
+h1{margin:0;font-size:20px}
+p{margin:0;font-size:13px;color:#94a3b8;line-height:1.5}
+input{width:100%;padding:12px 14px;border-radius:12px;border:1px solid rgba(241,245,249,.2);background:#0f172a;color:#f1f5f9;font-size:18px;letter-spacing:4px;text-align:center}
+button{padding:12px 16px;border-radius:12px;border:1px solid rgba(241,245,249,.16);background:#22d3ee;color:#0f172a;font-weight:700;font-size:14px;cursor:pointer}
+button.sec{background:#263449;color:#f1f5f9}
+#msg{font-size:12px;color:#22d3ee;min-height:18px;text-align:center}
+</style></head>
+<body>
+<div class="card">
+  <h1>Private Deckora Hub</h1>
+  <p>This device (<code>${escapeHtml(clientIp)}</code>) needs permission to connect. Enter the 6-digit PIN shown on the phone, or tap <strong>Request access</strong> to ask the phone owner.</p>
+  <input id="pin" maxlength="6" placeholder="6-digit PIN" inputmode="numeric" />
+  <button onclick="unlockPin()">Unlock with PIN</button>
+  <button class="sec" onclick="reqAccess()">Request access on phone</button>
+  <div id="msg"></div>
+</div>
+<script>
+async function unlockPin(){
+  const p = document.getElementById('pin').value.trim();
+  const r = await fetch('/api/auth?pin=' + encodeURIComponent(p), {method:'POST'});
+  if(r.ok){ location.reload(); } else { document.getElementById('msg').textContent = 'Invalid PIN or blocked.'; }
+}
+async function reqAccess(){
+  await fetch('/api/request-access', {method:'POST'});
+  document.getElementById('msg').textContent = 'Access requested — tap Approve on the phone...';
+}
+setInterval(async () => {
+  try{
+    const r = await fetch('/api/auth-status');
+    if(!r.ok) return;
+    const s = await r.json();
+    if(s.permission === 'FULL_ACCESS' || s.permission === 'VIEW_ONLY'){ location.reload(); }
+    if(s.permission === 'BLOCKED'){ document.getElementById('msg').textContent = 'Access blocked by host phone.'; }
+  }catch(_){}
+}, 1500);
+</script>
+</body></html>"""
+
+        fun accessBlockedHtml(): String =
+            """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Access Blocked</title></head>
+<body style="margin:0;background:#0f172a;color:#f87171;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh">
+<div style="background:#1e293b;padding:24px 32px;border-radius:16px;text-align:center"><h2>Access Blocked</h2><p style="color:#94a3b8">The host phone blocked this device.</p></div>
 </body></html>"""
 
         private fun escapeHtml(raw: String): String =
@@ -291,21 +410,28 @@ setInterval(refreshStatus, 3000);
             val safeIp = fallbackIp.trim()
             return buildString {
                 appendLine("@echo off")
-                appendLine("title TvRemote Wi-Fi Speaker")
+                appendLine("setlocal")
+                appendLine("title Deckora Wi-Fi Speaker")
                 appendLine("echo ============================================")
-                appendLine("echo   TvRemote 1-Click PC Speaker (Windows)")
+                appendLine("echo   Deckora 1-Click PC Speaker (Windows)")
                 appendLine("echo ============================================")
-                appendLine("where python >nul 2>nul")
-                appendLine("if errorlevel 1 (")
-                appendLine("  echo Python 3 is required. Download from https://www.python.org/downloads/")
+                appendLine("set \"PYCMD=\"")
+                appendLine("python --version >nul 2>nul && set \"PYCMD=python\"")
+                appendLine("if \"%PYCMD%\"==\"\" (py -3 --version >nul 2>nul && set \"PYCMD=py -3\")")
+                appendLine("if \"%PYCMD%\"==\"\" (")
+                appendLine("  echo Python 3 is required. Download from https://www.python.org/downloads/ and check Add to PATH.")
                 appendLine("  pause & exit /b 1")
                 appendLine(")")
-                appendLine("python -c \"import pyaudiowpatch\" >nul 2>nul")
+                appendLine("%PYCMD% -c \"import pyaudiowpatch\" >nul 2>nul")
                 appendLine("if errorlevel 1 (")
                 appendLine("  echo First-time setup: installing pyaudiowpatch...")
-                appendLine("  python -m pip install --quiet pyaudiowpatch")
+                appendLine("  %PYCMD% -m pip install --quiet pyaudiowpatch")
                 appendLine(")")
-                appendLine("powershell -NoProfile -Command \"@'")
+                appendLine("%PYCMD% -c \"s=open(r'%~f0',encoding='utf-8').read().split('###PY_START###',1)[1]; exec(compile(s,'deckora_speaker.py','exec'))\"")
+                appendLine("echo.")
+                appendLine("pause")
+                appendLine("exit /b %errorlevel%")
+                appendLine("###PY_START###")
                 appendLine("import json, socket, sys")
                 appendLine("import pyaudiowpatch as pyaudio")
                 appendLine("FALLBACK_IP = '$safeIp'")
@@ -329,7 +455,7 @@ setInterval(refreshStatus, 3000);
                 appendLine("    return (FALLBACK_IP, PORT) if FALLBACK_IP else (None, PORT)")
                 appendLine("ip, port = find_phone()")
                 appendLine("if not ip:")
-                appendLine("    print('No TvRemote phone found. Tap Start Wi-Fi Speaker on your phone first.')")
+                appendLine("    print('No Deckora phone found. Tap Start Wi-Fi Speaker on your phone first.')")
                 appendLine("    sys.exit(1)")
                 appendLine("p = pyaudio.PyAudio()")
                 appendLine("w = p.get_host_api_info_by_type(pyaudio.paWASAPI)")
@@ -351,9 +477,6 @@ setInterval(refreshStatus, 3000);
                 appendLine("    pass")
                 appendLine("finally:")
                 appendLine("    sock.close(); p.terminate()")
-                appendLine("'@ | Set-Content -Encoding UTF8 (Join-Path \$env:TEMP 'tvremote_speaker_sender.py')\"")
-                appendLine("python \"%TEMP%\\tvremote_speaker_sender.py\"")
-                appendLine("pause")
             }.replace("\n", "\r\n")
         }
 
@@ -362,21 +485,28 @@ setInterval(refreshStatus, 3000);
             val safeIp = fallbackIp.trim()
             return buildString {
                 appendLine("@echo off")
-                appendLine("title TvRemote Virtual Webcam Bridge")
+                appendLine("setlocal")
+                appendLine("title Deckora Virtual Webcam Bridge")
                 appendLine("echo ============================================")
-                appendLine("echo   TvRemote 1-Click Virtual Webcam (Windows)")
+                appendLine("echo   Deckora 1-Click Virtual Webcam (Windows)")
                 appendLine("echo ============================================")
-                appendLine("where python >nul 2>nul")
-                appendLine("if errorlevel 1 (")
-                appendLine("  echo Python 3 is required. Download from https://www.python.org/downloads/")
+                appendLine("set \"PYCMD=\"")
+                appendLine("python --version >nul 2>nul && set \"PYCMD=python\"")
+                appendLine("if \"%PYCMD%\"==\"\" (py -3 --version >nul 2>nul && set \"PYCMD=py -3\")")
+                appendLine("if \"%PYCMD%\"==\"\" (")
+                appendLine("  echo Python 3 is required. Download from https://www.python.org/downloads/ and check Add to PATH.")
                 appendLine("  pause & exit /b 1")
                 appendLine(")")
-                appendLine("python -c \"import pyvirtualcam, PIL, numpy\" >nul 2>nul")
+                appendLine("%PYCMD% -c \"import pyvirtualcam, PIL, numpy\" >nul 2>nul")
                 appendLine("if errorlevel 1 (")
                 appendLine("  echo First-time setup: installing pyvirtualcam, pillow, numpy...")
-                appendLine("  python -m pip install --quiet pyvirtualcam pillow numpy")
+                appendLine("  %PYCMD% -m pip install --quiet pyvirtualcam pillow numpy")
                 appendLine(")")
-                appendLine("powershell -NoProfile -Command \"@'")
+                appendLine("%PYCMD% -c \"s=open(r'%~f0',encoding='utf-8').read().split('###PY_START###',1)[1]; exec(compile(s,'deckora_webcam.py','exec'))\"")
+                appendLine("echo.")
+                appendLine("pause")
+                appendLine("exit /b %errorlevel%")
+                appendLine("###PY_START###")
                 appendLine("import io, json, socket, sys, urllib.request")
                 appendLine("import numpy as np")
                 appendLine("from PIL import Image")
@@ -402,7 +532,7 @@ setInterval(refreshStatus, 3000);
                 appendLine("    return (FALLBACK_IP, PORT) if FALLBACK_IP else (None, PORT)")
                 appendLine("ip, port = find_phone()")
                 appendLine("if not ip:")
-                appendLine("    print('No TvRemote phone found. Tap Start PC Webcam on your phone first.')")
+                appendLine("    print('No Deckora phone found. Tap Start PC Webcam on your phone first.')")
                 appendLine("    sys.exit(1)")
                 appendLine("url = f'http://{ip}:{port}/video'")
                 appendLine("print(f'Connecting to {url}...')")
@@ -434,9 +564,6 @@ setInterval(refreshStatus, 3000);
                 appendLine("    print('Tip: Install OBS Studio once (https://obsproject.com) so Windows has the signed OBS Virtual Camera driver.')")
                 appendLine("finally:")
                 appendLine("    if cam is not None: cam.close()")
-                appendLine("'@ | Set-Content -Encoding UTF8 (Join-Path \$env:TEMP 'tvremote_webcam_bridge.py')\"")
-                appendLine("python \"%TEMP%\\tvremote_webcam_bridge.py\"")
-                appendLine("pause")
             }.replace("\n", "\r\n")
         }
     }
@@ -536,22 +663,86 @@ setInterval(refreshStatus, 3000);
     private fun handleClient(socket: Socket) {
         try {
             socket.soTimeout = 10_000
+            val clientIp = socket.inetAddress?.hostAddress.orEmpty().ifBlank { "unknown" }
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             val requestLine = reader.readLine() ?: return
             val path = requestLine.split(" ").getOrNull(1) ?: "/"
+            var userAgent: String? = null
             while (true) {
                 val line = reader.readLine()
                 if (line.isNullOrEmpty()) break
+                if (line.startsWith("User-Agent:", ignoreCase = true)) {
+                    userAgent = line.substringAfter(":").trim()
+                }
             }
             val out = socket.getOutputStream()
+            val ac = accessController
+
+            if (ac != null) {
+                when {
+                    path.startsWith("/api/auth-status") -> {
+                        val perm = ac.touchClient(clientIp, userAgent)
+                        sendJson(out, "{\"mode\":\"${ac.mode.name}\",\"permission\":\"${perm.name}\"}")
+                        return
+                    }
+                    path.startsWith("/api/auth") -> {
+                        val pin = parseQueryParams(path)["pin"].orEmpty()
+                        val ok = ac.submitPin(clientIp, userAgent, pin)
+                        if (ok) {
+                            sendJson(out, "{\"ok\":true,\"permission\":\"FULL_ACCESS\"}")
+                        } else {
+                            sendError(out, 401, "Unauthorized", "{\"ok\":false,\"permission\":\"${ac.permissionOf(clientIp)?.name ?: "PENDING"}\"}")
+                        }
+                        return
+                    }
+                    path.startsWith("/api/request-access") -> {
+                        val perm = ac.requestAccess(clientIp, userAgent)
+                        sendJson(out, "{\"permission\":\"${perm.name}\"}")
+                        return
+                    }
+                }
+
+                val perm = ac.touchClient(clientIp, userAgent)
+                if (perm == ClientPermission.BLOCKED) {
+                    if (path == "/" || path.startsWith("/pair")) {
+                        sendRawHtml(out, 403, "Forbidden", accessBlockedHtml())
+                    } else {
+                        sendError(out, 403, "Forbidden", "{\"error\":\"Blocked\"}")
+                    }
+                    return
+                }
+                if (perm == ClientPermission.PENDING) {
+                    if (path == "/" || path.startsWith("/pair")) {
+                        sendRawHtml(out, 200, "OK", accessGateHtml(clientIp))
+                    } else {
+                        sendError(out, 403, "Forbidden", "{\"error\":\"Access required\"}")
+                    }
+                    return
+                }
+            }
+
             when {
-                path.startsWith("/video") || path.startsWith("/stream.mjpeg") -> streamVideo(socket, out)
+                path.startsWith("/video") || path.startsWith("/stream.mjpeg") -> streamVideo(socket, out, clientIp)
+                path.startsWith("/audio") -> streamAudio(socket, out, clientIp)
                 path.startsWith("/snapshot") || path.startsWith("/shot.jpg") -> sendSnapshot(out)
                 path.startsWith("/download/webcam.bat") -> sendWebcamBat(out)
                 path.startsWith("/download/speaker.bat") -> sendSpeakerBat(out)
                 path.substringBefore("?") == "/download/pc-companion.zip" -> sendCompanionZip(out)
-                path.startsWith("/api/status") || path.startsWith("/status.json") -> sendJson(out, onStatusJson?.invoke() ?: defaultStatusJson())
+                path.startsWith("/api/status") || path.startsWith("/status.json") -> {
+                    val baseJson = onStatusJson?.invoke() ?: defaultStatusJson()
+                    val permName = ac?.permissionOf(clientIp)?.name ?: ClientPermission.FULL_ACCESS.name
+                    val enriched = if (baseJson.endsWith("}")) {
+                        baseJson.dropLast(1) + ",\"clientPermission\":\"$permName\"}"
+                    } else {
+                        baseJson
+                    }
+                    sendJson(out, enriched)
+                }
                 path.startsWith("/api/cmd") -> {
+                    if (ac != null && !ac.canControl(clientIp, userAgent)) {
+                        sendError(out, 403, "Forbidden", "{\"error\":\"View only\"}")
+                        return
+                    }
                     val params = parseQueryParams(path)
                     val action = params["action"].orEmpty()
                     val json = onCommandParams?.invoke(action, params)
@@ -680,7 +871,74 @@ setInterval(refreshStatus, 3000);
         out.flush()
     }
 
-    private fun streamVideo(socket: Socket, out: OutputStream) {
+    private fun sendError(out: OutputStream, code: Int, reason: String, bodyText: String) {
+        val body = bodyText.toByteArray(Charsets.UTF_8)
+        val header = "HTTP/1.1 $code $reason\r\n" +
+            "Content-Type: application/json; charset=utf-8\r\n" +
+            "Cache-Control: no-store\r\n" +
+            "Content-Length: ${body.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.write(body)
+        out.flush()
+    }
+
+    private fun sendRawHtml(out: OutputStream, code: Int, reason: String, html: String) {
+        val body = html.toByteArray(Charsets.UTF_8)
+        val header = "HTTP/1.1 $code $reason\r\n" +
+            "Content-Type: text/html; charset=utf-8\r\n" +
+            "Cache-Control: no-store\r\n" +
+            "Content-Length: ${body.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.write(body)
+        out.flush()
+    }
+
+    private fun streamAudio(socket: Socket, out: OutputStream, clientIp: String) {
+        val streamer = audioStreamer
+        if (streamer == null || !streamer.isRunning) {
+            sendError(out, 503, "Service Unavailable", "{\"error\":\"Camera microphone audio is off\"}")
+            return
+        }
+        socket.tcpNoDelay = true
+        socket.soTimeout = 0
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: audio/wav\r\n" +
+            "Cache-Control: no-store\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        streamer.writeWavHeader(out)
+        val closed = AtomicBoolean(false)
+        val listener: (ByteArray, Int) -> Unit = { bytes, len ->
+            if (!closed.get()) {
+                if (accessController != null && !accessController.canView(clientIp)) {
+                    closed.set(true)
+                    try { socket.close() } catch (_: Exception) {}
+                } else {
+                    try {
+                        out.write(bytes, 0, len)
+                        out.flush()
+                    } catch (_: Exception) {
+                        closed.set(true)
+                    }
+                }
+            }
+        }
+        streamer.addListener(listener)
+        try {
+            while (running.get() && streamer.isRunning && !closed.get()) {
+                if (accessController != null && !accessController.canView(clientIp)) break
+                Thread.sleep(250)
+            }
+        } catch (_: InterruptedException) {
+        } finally {
+            closed.set(true)
+            streamer.removeListener(listener)
+        }
+    }
+
+    private fun streamVideo(socket: Socket, out: OutputStream, clientIp: String) {
         socket.tcpNoDelay = true
         socket.sendBufferSize = 64 * 1024
         socket.soTimeout = 0
@@ -692,6 +950,7 @@ setInterval(refreshStatus, 3000);
             bos.flush()
             var lastSent = -1L
             while (running.get()) {
+                if (accessController != null && !accessController.canView(clientIp)) break
                 val packet: FramePacket?
                 synchronized(frameLock) {
                     while (running.get() && (latestPacket == null || latestPacket!!.seq == lastSent)) {
@@ -700,6 +959,7 @@ setInterval(refreshStatus, 3000);
                     packet = latestPacket
                 }
                 if (!running.get()) break
+                if (accessController != null && !accessController.canView(clientIp)) break
                 if (packet != null && packet.seq != lastSent) {
                     lastSent = packet.seq
                     bos.write(frameHeader(packet.jpeg.size).toByteArray(Charsets.US_ASCII))

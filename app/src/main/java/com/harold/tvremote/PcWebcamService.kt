@@ -76,6 +76,35 @@ object PcToolsState {
     var availableResolutions by mutableStateOf(WebcamCatalog.DEFAULT_FALLBACK_RESOLUTIONS)
     var webcamFps by mutableStateOf(0)
         internal set
+    var webcamAudioEnabled by mutableStateOf(false)
+    var hubAccessMode by mutableStateOf(HubAccessMode.PUBLIC)
+        internal set
+    var hubAccessPin by mutableStateOf("")
+        internal set
+    var connectedHubClients by mutableStateOf<List<ConnectedHubClient>>(emptyList())
+        internal set
+    val hubAccess: HubAccessController = HubAccessController(
+        initialMode = HubAccessMode.PUBLIC,
+        onClientsChanged = { connectedHubClients = it }
+    ).also {
+        hubAccessPin = it.pin
+    }
+
+    fun setAccessMode(mode: HubAccessMode) {
+        hubAccess.setMode(mode)
+        hubAccessMode = mode
+    }
+
+    fun regenerateAccessPin(): String {
+        val next = hubAccess.regeneratePin()
+        hubAccessPin = next
+        return next
+    }
+
+    fun setClientPermission(ip: String, permission: ClientPermission) {
+        hubAccess.setPermission(ip, permission)
+    }
+
     var localIp by mutableStateOf("")
         internal set
     var viewerCount by mutableStateOf(0)
@@ -207,6 +236,7 @@ class PcWebcamService : Service() {
         const val ACTION_UPDATE_AUDIO_TARGET = "com.harold.tvremote.UPDATE_AUDIO_TARGET"
         const val ACTION_STOP_ALL = "com.harold.tvremote.STOP_PC_TOOLS"
         const val ACTION_UPDATE_CAMERA = "com.harold.tvremote.UPDATE_CAMERA"
+        const val ACTION_UPDATE_WEBCAM_AUDIO = "com.harold.tvremote.UPDATE_WEBCAM_AUDIO"
         const val EXTRA_INPUT_PIN = "extra_input_pin"
         const val EXTRA_PROJECTION_RESULT_CODE = "extra_projection_result_code"
         const val EXTRA_PROJECTION_DATA = "extra_projection_data"
@@ -569,6 +599,7 @@ class PcWebcamService : Service() {
     private var activeCameraIsFront = false
 
     private var mjpegServer: MjpegHttpServer? = null
+    private var webcamAudioStreamer: WebcamAudioStreamer? = null
     private var audioReceiver: WifiAudioReceiver? = null
     private var btAudioServer: BluetoothAudioServer? = null
     private var micAudioSender: WifiAudioSender? = null
@@ -625,6 +656,7 @@ class PcWebcamService : Service() {
                 closeCameraOnly()
                 openCamera()
             }
+            ACTION_UPDATE_WEBCAM_AUDIO -> syncWebcamAudioState()
             ACTION_START_SPEAKER -> startSpeaker()
             ACTION_STOP_SPEAKER -> stopSpeaker()
             ACTION_START_INPUT_RECEIVER -> {
@@ -959,8 +991,24 @@ class PcWebcamService : Service() {
         }
     }
 
+    private fun syncWebcamAudioState() {
+        val wantAudio = PcToolsState.webcamRunning && PcToolsState.webcamAudioEnabled &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (wantAudio) {
+            val streamer = webcamAudioStreamer ?: WebcamAudioStreamer { PcToolsState.statusMessage = it }.also {
+                webcamAudioStreamer = it
+            }
+            if (!streamer.isRunning) streamer.start()
+        } else {
+            webcamAudioStreamer?.stop()
+        }
+    }
+
     private fun ensureHttpHubRunning(): Boolean {
         if (mjpegServer?.isRunning == true) return true
+        val streamer = webcamAudioStreamer ?: WebcamAudioStreamer { PcToolsState.statusMessage = it }.also {
+            webcamAudioStreamer = it
+        }
         val server = MjpegHttpServer(
             port = MjpegHttpServer.DEFAULT_PORT,
             onViewersChanged = { PcToolsState.viewerCount = it },
@@ -968,7 +1016,9 @@ class PcWebcamService : Service() {
             onStatusJson = { buildHubStatusJson() },
             onCommand = { handleHubCommand(it) },
             onCompanionZipBytes = { PcCompanionBundle.getOrBuildZipFromContext(this) },
-            onCommandParams = { action, params -> handleHubCommand(action, params) }
+            onCommandParams = { action, params -> handleHubCommand(action, params) },
+            accessController = PcToolsState.hubAccess,
+            audioStreamer = streamer
         )
         if (!server.start()) return false
         mjpegServer = server
@@ -1007,6 +1057,7 @@ class PcWebcamService : Service() {
         ensureEncodeExecutor()
         PcToolsState.webcamRunning = true
         PcToolsState.statusMessage = "Webcam streaming on ${PcToolsState.videoStreamUrl()}"
+        syncWebcamAudioState()
         promoteForeground()
         openCamera()
     }
@@ -1045,6 +1096,7 @@ class PcWebcamService : Service() {
             PcToolsState.availableCameras = catalog
 
             val target = catalog.firstOrNull { it.cameraId == PcToolsState.webcamCameraId }
+                ?: catalog.firstOrNull { it.isFront == PcToolsState.frontCamera && it.role == WebcamLensRole.MAIN }
                 ?: catalog.firstOrNull { it.isFront == PcToolsState.frontCamera }
                 ?: catalog.first()
             PcToolsState.webcamCameraId = target.cameraId
@@ -1052,6 +1104,29 @@ class PcWebcamService : Service() {
             if (target.isFront) PcToolsState.torchOn = false
 
             renegotiateTargetLensResolutions(target)
+            // Schedule 0-FPS safety fallback if a high-res or secondary physical lens stalls
+            val genAtOpen = cameraGeneration.get()
+            val frameBefore = lastFrameMs
+            val isNonDefault = target.role != WebcamLensRole.MAIN || PcToolsState.webcamWidth > 1280
+            if (isNonDefault) {
+                cameraHandler?.postDelayed({
+                    if (PcToolsState.webcamRunning && cameraGeneration.get() == genAtOpen && lastFrameMs == frameBefore) {
+                        val mainLens = PcToolsState.availableCameras.firstOrNull {
+                            it.isFront == PcToolsState.frontCamera && it.role == WebcamLensRole.MAIN
+                        } ?: PcToolsState.availableCameras.firstOrNull()
+                        if (mainLens != null) {
+                            PcToolsState.webcamCameraId = mainLens.cameraId
+                        }
+                        PcToolsState.webcamWidth = 1280
+                        PcToolsState.webcamHeight = 720
+                        PcToolsState.hd720p = true
+                        PcToolsState.statusMessage = "Switched to Main 720p for smooth streaming."
+                        cameraGeneration.incrementAndGet()
+                        closeCameraOnly()
+                        openCamera()
+                    }
+                }, 3500L)
+            }
             val width = PcToolsState.webcamWidth
             val height = PcToolsState.webcamHeight
             if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) {
@@ -1427,6 +1502,7 @@ class PcWebcamService : Service() {
         fpsTracker.reset()
         PcToolsState.webcamFps = 0
         PcToolsState.webcamRunning = false
+        webcamAudioStreamer?.stop()
         stopHttpHubIfUnused()
     }
 
