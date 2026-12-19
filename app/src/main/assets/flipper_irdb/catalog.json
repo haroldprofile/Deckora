@@ -626,6 +626,46 @@
       "category": "SET_TOP_BOX",
       "description": "Hauppauge R-005 TV Tuner / STB (RC5 IR)",
       "file": "set_top_box/Hauppauge_R-005.ir"
+    },
+    {
+      "id": "flipper_tv_tcl_65c635k",
+      "brand": "TCL 65C635K (Flipper-IRDB)",
+      "brandGroup": "TCL",
+      "category": "TV",
+      "description": "TCL C635 QLED / Google TV (RCA 38kHz 0x0F)",
+      "file": "tvs/TCL_65C635K.ir"
+    },
+    {
+      "id": "flipper_tv_tcl_43s446",
+      "brand": "TCL 43S446 (Flipper-IRDB)",
+      "brandGroup": "TCL",
+      "category": "TV",
+      "description": "TCL 4-Series Google TV (RCA 38kHz 0x0F)",
+      "file": "tvs/TCL_43S446.ir"
+    },
+    {
+      "id": "flipper_tv_tcl_50s423",
+      "brand": "TCL 50S423 (Flipper-IRDB)",
+      "brandGroup": "TCL",
+      "category": "TV",
+      "description": "TCL 50S423 4K TV (NECext)",
+      "file": "tvs/TCL_50S423.ir"
+    },
+    {
+      "id": "flipper_tv_tcl_roku_tv",
+      "brand": "TCL Roku TV (Flipper-IRDB)",
+      "brandGroup": "TCL",
+      "category": "TV",
+      "description": "TCL Roku TV (NECext)",
+      "file": "tvs/TCL_Roku_TV.ir"
+    },
+    {
+      "id": "flipper_tv_tcl_roku_55s405",
+      "brand": "TCL 55S405 Roku TV (Flipper-IRDB)",
+      "brandGroup": "TCL",
+      "category": "TV",
+      "description": "TCL 55S405 Roku TV (NECext)",
+      "file": "tvs/TCL_Roku_TV_55S405.ir"
     }
   ]
 }

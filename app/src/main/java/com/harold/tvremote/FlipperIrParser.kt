@@ -226,7 +226,7 @@ object FlipperIrParser {
                 command = cmd[0] and 0xFF
             )
             "rca" -> IrFrameSpec.Standard(
-                encoding = IrEncoding.RCA_56,
+                encoding = IrEncoding.RCA_38,
                 address = addr[0] and 0x0F,
                 command = cmd[0] and 0xFF
             )

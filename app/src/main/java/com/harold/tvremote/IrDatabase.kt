@@ -589,7 +589,9 @@ object IrDatabase {
             val group = db.brandGroupsById[p.id] ?: brandGroupName(p.brand)
             grouped.getOrPut(group) { mutableListOf() }.add(p)
         }
-        return grouped.entries.map { it.key to it.value.toList() }
+        return grouped.entries.map {
+            it.key to it.value.sortedBy { p -> if (p.id.startsWith("flipper_")) 0 else 1 }
+        }
     }
 
     fun findProfile(id: String): IrProfile? =

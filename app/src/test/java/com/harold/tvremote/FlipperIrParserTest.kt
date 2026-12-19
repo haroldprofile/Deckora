@@ -142,7 +142,7 @@ class FlipperIrParserTest {
         assertEquals(IrFrameSpec.Standard(IrEncoding.SONY_SIRC_15, 0x90, 0x15), byName.getValue("Sig_SIRC15").spec)
         assertEquals(IrFrameSpec.Standard(IrEncoding.SONY_SIRC_20, 0x029A, 0x15), byName.getValue("Sig_SIRC20").spec)
         assertEquals(IrFrameSpec.Standard(IrEncoding.PIONEER, 0xA5, 0x1C), byName.getValue("Sig_Pioneer").spec)
-        assertEquals(IrFrameSpec.Standard(IrEncoding.RCA_56, 0x0F, 0x2A), byName.getValue("Sig_RCA").spec)
+        assertEquals(IrFrameSpec.Standard(IrEncoding.RCA_38, 0x0F, 0x2A), byName.getValue("Sig_RCA").spec)
 
         val kaseikyoSpec = byName.getValue("Sig_Kaseikyo_Denon").spec as IrFrameSpec.Raw
         assertEquals(37_000, kaseikyoSpec.frequencyHz)
@@ -410,5 +410,22 @@ class FlipperIrParserTest {
                 assertNull("Duplicate signal collision in $id: $action vs $prev", prev)
             }
         }
+    }
+
+    @Test
+    fun tclFlipperIrdbProfilesLoadFirstUnderTvTclAndEncodeRcaAt38Khz() {
+        val tclGroup = IrDatabase.brandGroupsFor(ApplianceCategory.TV)
+            .firstOrNull { it.first == "TCL" }
+            ?.second
+            .orEmpty()
+        assertTrue("Expected >= 33 TCL TV profiles (5 Flipper-IRDB + legacy), got ${tclGroup.size}", tclGroup.size >= 33)
+        assertEquals("flipper_tv_tcl_65c635k", tclGroup.first().id)
+
+        val c635 = IrDatabase.findProfile("flipper_tv_tcl_65c635k")!!
+        val powerSpec = c635.actions[IrAction.POWER]!!
+        assertEquals(IrFrameSpec.Standard(IrEncoding.RCA_38, 0x0F, 0x54), powerSpec)
+        val encoded = IrProtocol.encode(powerSpec)
+        assertEquals(38_000, encoded.frequencyHz)
+        assertTrue(encoded.pattern.isNotEmpty())
     }
 }
