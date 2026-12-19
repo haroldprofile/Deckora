@@ -180,6 +180,13 @@ class ElkSmartUsbProtocolTest {
         assertEquals(0x7001, d552?.rawTypeId)
         assertTrue(d552!!.revisionLabel.contains("D552"))
 
+        // 4th-gen EKX4S (PID 0x0195) / EKX5S-T (PID 0x0184) ET219i dongles return 0x7001
+        // in the handshake but still require D226 (WAVZip + HufMZip) encoding.
+        val ekx4s = ElkSmartUsbProtocol.parseHandshakeResponse(d552Resp, productId = 0x0195)
+        assertEquals(ElkSmartDeviceType.D226, ekx4s?.deviceType)
+        assertEquals(0x7001, ekx4s?.rawTypeId)
+        assertTrue(ekx4s!!.revisionLabel.contains("0x0195"))
+
         val faEcho = byteArrayOf(0xFA.toByte(), 0xFA.toByte(), 0xFA.toByte(), 0xFA.toByte())
         val pidFallback = ElkSmartUsbProtocol.parseHandshakeResponse(faEcho, productId = 0x02AA)
         assertEquals(ElkSmartDeviceType.D226, pidFallback?.deviceType)

@@ -519,11 +519,11 @@ class BluetoothHidController(
 
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
-            if (registered) device?.let { hid?.connect(it) }
+            if (registered) tryLink(0)
         }
 
         override fun onConnectionStateChanged(d: BluetoothDevice, state: Int) {
-            if (d.address != address) return
+            if (!d.address.equals(address, ignoreCase = true)) return
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> { linked = true; onStatus?.invoke("Paired") }
                 BluetoothProfile.STATE_CONNECTING -> onStatus?.invoke("Connecting...")
@@ -533,6 +533,26 @@ class BluetoothHidController(
                 }
             }
         }
+    }
+
+    /** Already linked? Mark it. Otherwise ask to connect and retry: the first attempt often fails silently. */
+    private fun tryLink(attempt: Int) {
+        val h = hid
+        val d = device
+        if (closed || linked || h == null || d == null) return
+        if (h.getConnectionState(d) == BluetoothProfile.STATE_CONNECTED) {
+            linked = true
+            onStatus?.invoke("Paired")
+            return
+        }
+        if (attempt >= 5) {
+            onStatus?.invoke("Failed: paired, but the other phone did not accept the keyboard link. " +
+                "On it, open Bluetooth settings, tap this phone and turn on Input device, then connect again.")
+            return
+        }
+        if (attempt > 0) h.disconnect(d)
+        h.connect(d)
+        main.postDelayed({ tryLink(attempt + 1) }, 4000)
     }
 
     private val proxyListener = object : BluetoothProfile.ServiceListener {

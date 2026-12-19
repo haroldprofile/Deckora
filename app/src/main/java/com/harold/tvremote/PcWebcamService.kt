@@ -988,6 +988,14 @@ class PcWebcamService : Service() {
             isForeground = true
         } catch (e: Exception) {
             PcToolsState.statusMessage = "Foreground service error: ${e.message}"
+            // Never leave a startForegroundService() call unanswered: Android kills the whole app for that.
+            // Retry with the one type that needs no runtime permission.
+            try {
+                val safe = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, safe)
+                isForeground = true
+            } catch (_: Exception) {
+            }
         }
     }
 

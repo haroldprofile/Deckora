@@ -128,6 +128,8 @@ object ElkSmartUsbLock {
  */
 object ElkSmartUsbProtocol {
     const val ELKSMART_VID = 0x045C
+    /** Known USB PIDs for ET219i / EKX4S / EKX5S-T dongles that require Stage 2 HufMZip (D226). */
+    private val HUFFMAN_PIDS = setOf(0x02AA, 0x0195, 0x0184)
     const val CHUNK_DATA_SIZE = 62
     const val TICK_US = 16
 
@@ -199,11 +201,19 @@ object ElkSmartUsbProtocol {
                     rawTypeId = rawTypeId,
                     revisionLabel = "D226 / ET219i (0x02AA)"
                 )
-                typeHi == 0x70 && typeLo == 0x01 -> ElkSmartDeviceInfo(
-                    deviceType = ElkSmartDeviceType.D552,
-                    rawTypeId = rawTypeId,
-                    revisionLabel = "D552 (0x7001)"
-                )
+                typeHi == 0x70 && typeLo == 0x01 -> if (productId in HUFFMAN_PIDS) {
+                    ElkSmartDeviceInfo(
+                        deviceType = ElkSmartDeviceType.D226,
+                        rawTypeId = rawTypeId,
+                        revisionLabel = "D226 / ET219i (PID 0x%04X, rev 0x7001)".format(productId)
+                    )
+                } else {
+                    ElkSmartDeviceInfo(
+                        deviceType = ElkSmartDeviceType.D552,
+                        rawTypeId = rawTypeId,
+                        revisionLabel = "D552 (0x7001)"
+                    )
+                }
                 else -> ElkSmartDeviceInfo(
                     deviceType = defaultType,
                     rawTypeId = rawTypeId,
@@ -212,11 +222,11 @@ object ElkSmartUsbProtocol {
             }
         }
 
-        if (productId == 0x02AA) {
+        if (productId in HUFFMAN_PIDS) {
             return ElkSmartDeviceInfo(
                 deviceType = ElkSmartDeviceType.D226,
-                rawTypeId = 0x02AA,
-                revisionLabel = "D226 / ET219i (PID 0x02AA)"
+                rawTypeId = productId,
+                revisionLabel = "D226 / ET219i (PID 0x%04X)".format(productId)
             )
         }
         return ElkSmartDeviceInfo(

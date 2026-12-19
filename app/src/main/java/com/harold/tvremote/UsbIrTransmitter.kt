@@ -217,6 +217,8 @@ class UsbIrTransmitter(private val context: Context) : IrTransmitter {
             if (outcome.ack) {
                 val rev = outcome.deviceInfo?.revisionLabel ?: deviceType.displayName
                 lastHandshakeNote = "Handshake OK ($rev) — ready"
+            } else {
+                lastHandshakeNote = "Dongle did not acknowledge the handshake; sent anyway"
             }
 
             val frames = ElkSmartUsbProtocol.buildTransmitFrames(frequencyHz, pattern, deviceType)
