@@ -521,9 +521,15 @@ class BluetoothHidController(
         main.post { if (!closed) onStatus?.invoke(msg) }
     }
 
+    /** Step-by-step progress shown as the notice, so a stuck "Connecting..." says where it stopped. */
+    private fun step(msg: String) {
+        main.post { if (!closed) onNotice?.invoke("Bluetooth HID: $msg") }
+    }
+
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             if (closed) return
+            step(if (registered) "app registered" else "app NOT registered (another app may hold the HID profile)")
             if (registered) {
                 if (address.isBlank()) {
                     postStatus("HID ready — pair from your laptop now")
@@ -536,6 +542,7 @@ class BluetoothHidController(
         }
 
         override fun onConnectionStateChanged(d: BluetoothDevice, state: Int) {
+            step("link state $state with ${d.address}")
             if (address.isNotBlank() && !d.address.equals(address, ignoreCase = true)) return
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> {
@@ -598,7 +605,8 @@ class BluetoothHidController(
             return
         }
         if (attempt > 0) h.disconnect(d)
-        h.connect(d)
+        val asked = h.connect(d)
+        step("asked laptop to connect, try ${attempt + 1}/5 (accepted=$asked)")
         main.postDelayed({ tryLink(attempt + 1) }, 4000)
     }
 
@@ -622,6 +630,7 @@ class BluetoothHidController(
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
             val h = proxy as BluetoothHidDevice
             hid = h
+            step("HID service ready, registering")
             registerHidApp(h, retryOnFail = true)
         }
 
