@@ -1,11 +1,12 @@
 package com.harold.tvremote
 
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -15,15 +16,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -34,11 +34,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -51,109 +49,78 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
- * Full-screen atmospheric glassmorphism backdrop with vertical base gradient and
- * subtle radial [AmbientGlow] aura matching the dark & light reference screens.
+ * Clean solid themed scaffold background (no radial glow or glassmorphism backdrop).
  */
 @Composable
 fun GlassScaffoldBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val bgTop = BgTop
-    val bgBottom = BgBottom
-    val glow = AmbientGlow
-    val isDark = LocalTvPalette.current.isDark
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(bgTop, bgBottom)))
+            .background(BgTop)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val topCenter = Offset(size.width * 0.5f, size.height * 0.14f)
-            val topRadius = size.minDimension * 0.85f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glow, glow.copy(alpha = glow.alpha * 0.35f), Color.Transparent),
-                    center = topCenter,
-                    radius = topRadius
-                ),
-                radius = topRadius,
-                center = topCenter
-            )
-            val bottomCenter = Offset(size.width * 0.82f, size.height * 0.88f)
-            val bottomRadius = size.minDimension * 0.65f
-            val bottomGlowAlpha = if (isDark) glow.alpha * 0.38f else glow.alpha * 0.55f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glow.copy(alpha = bottomGlowAlpha), Color.Transparent),
-                    center = bottomCenter,
-                    radius = bottomRadius
-                ),
-                radius = bottomRadius,
-                center = bottomCenter
-            )
-        }
         content()
     }
 }
 
 /**
- * Circular frosted glass action button with specular top rim and optional [glowColor] aura.
+ * Solid circular Material 3 action button with >= 48dp touch target and crisp border.
+ * (No glow shadow or frosted gradient.)
  */
 @Composable
 fun GlassCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 50.dp,
+    size: Dp = 48.dp,
     glowColor: Color? = null,
     accentFill: Boolean = false,
     contentDescription: String? = null,
     content: @Composable BoxScope.(iconTint: Color) -> Unit
 ) {
     val palette = LocalTvPalette.current
-    val isDark = palette.isDark
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.93f else 1f, label = "circleBtnScale")
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "circleBtnScale"
+    )
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
-    val fillTop = if (accentFill) {
-        resolveKeyFaceTop(palette.accent, palette, Color.White)
-    } else {
-        GlassSurfaceElevated
+    val baseFill = if (accentFill) palette.accent else palette.panel
+    val pressBlend = if (palette.isDark) Color.White else palette.textMain
+    val fillColor = if (pressed) lerp(baseFill, pressBlend, 0.12f) else baseFill
+    val iconTint = if (accentFill) palette.onAccent else palette.textMain
+    val borderColor = when {
+        pressed -> palette.accent
+        glowColor != null -> lerp(palette.borderSubtle, glowColor, 0.55f)
+        else -> palette.borderSubtle
     }
-    val fillBottom = if (accentFill) palette.accent else Panel
-    val iconTint = if (accentFill) Color.White else TextMain
-    val rimColor = glowColor?.copy(alpha = if (isDark) 0.65f else 0.55f) ?: GlassBorder
-    val shadowColor = glowColor?.copy(alpha = if (isDark) 0.45f else 0.25f)
-        ?: if (isDark) Color.Black.copy(alpha = 0.50f) else DepthShadow.copy(alpha = 0.70f)
 
     Box(
         modifier = modifier
-            .size(size)
+            .size(size.coerceAtLeast(48.dp))
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .shadow(
-                elevation = if (glowColor != null) 12.dp else 6.dp,
-                shape = CircleShape,
-                ambientColor = shadowColor,
-                spotColor = shadowColor
-            )
             .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(fillTop, fillBottom)), CircleShape)
-            .border(1.dp, rimColor, CircleShape)
+            .background(fillColor, CircleShape)
+            .border(1.dp, borderColor, CircleShape)
             .semantics {
                 if (!contentDescription.isNullOrBlank()) {
                     this.contentDescription = contentDescription
@@ -171,7 +138,7 @@ fun GlassCircleButton(
 }
 
 /**
- * Centered frosted capsule selector pill (e.g. `Samsung · Wi-Fi >`) for the Remote hero header.
+ * Solid themed capsule selector pill (e.g. `Samsung · Wi-Fi`) with >= 48dp touch target.
  */
 @Composable
 fun GlassPillSelector(
@@ -182,25 +149,36 @@ fun GlassPillSelector(
     onClick: () -> Unit
 ) {
     val palette = LocalTvPalette.current
-    val isDark = palette.isDark
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, label = "pillScale")
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.98f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "pillScale"
+    )
     val shape = RoundedCornerShape(50)
-    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.45f) else DepthShadow.copy(alpha = 0.65f)
+    val pressBlend = if (palette.isDark) Color.White else palette.textMain
+    val fillColor = if (pressed) lerp(palette.panel, pressBlend, 0.08f) else palette.panel
 
     Row(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .shadow(6.dp, shape, ambientColor = shadowColor, spotColor = shadowColor)
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)), shape)
-            .border(1.dp, GlassBorder, shape)
+            .background(fillColor, shape)
+            .border(1.dp, if (pressed) palette.accent else palette.borderSubtle, shape)
+            .semantics {
+                contentDescription = if (subtitle.isNullOrBlank()) {
+                    "Active device: $title. Tap to switch"
+                } else {
+                    "Active device: $title, $subtitle. Tap to switch"
+                }
+            }
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -209,7 +187,7 @@ fun GlassPillSelector(
                 .size(8.dp)
                 .background(statusColor, CircleShape)
         )
-        Column(modifier = Modifier.widthIn(max = 175.dp)) {
+        Column(modifier = Modifier.widthIn(max = 180.dp)) {
             Text(
                 text = title,
                 color = TextMain,
@@ -222,19 +200,19 @@ fun GlassPillSelector(
                 Text(
                     text = subtitle,
                     color = TextDim,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
-        GlassIconChevronRight(tint = TextDim, modifier = Modifier.size(13.dp))
+        GlassIconChevronRight(tint = TextDim, modifier = Modifier.size(14.dp))
     }
 }
 
 /**
- * Reference-matched concentric circular D-pad with outer [DpadGlow] halo, 4-quadrant directional
- * navigation arrows, and glowing circular `OK` center button.
+ * Clean solid themed circular D-pad with 4 directional quadrants and a solid primary `OK` button.
+ * (All radial halos, sweep-gradient glows, and frosted rims removed.)
  */
 @Composable
 fun GlowingCircularDPad(
@@ -244,16 +222,13 @@ fun GlowingCircularDPad(
     onRight: () -> Unit,
     onOk: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 218.dp
+    size: Dp = 216.dp
 ) {
     val palette = LocalTvPalette.current
-    val isDark = palette.isDark
-    val glow = palette.dpadGlow
-    val outerTop = GlassSurfaceElevated
-    val outerBottom = Panel
-    val glassRim = GlassBorder
-    val borderSubtle = palette.borderSubtle
-    val arrowColor = TextMain
+    val outerFill = palette.panel
+    val outerBorder = palette.borderSubtle
+    val innerTrack = palette.outline
+    val arrowColor = palette.textMain
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
@@ -269,64 +244,33 @@ fun GlowingCircularDPad(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val c = Offset(this.size.width / 2f, this.size.height / 2f)
-            val outerR = this.size.minDimension * 0.45f
-            val haloR = this.size.minDimension * 0.52f
+            val outerR = this.size.minDimension * 0.48f
 
-            // Ambient glowing halo behind the ring (burnt orange in dark, cool sapphire in light)
+            // Solid circular surface
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        glow.copy(alpha = if (isDark) 0.46f else 0.24f),
-                        glow.copy(alpha = if (isDark) 0.16f else 0.08f),
-                        Color.Transparent
-                    ),
-                    center = c,
-                    radius = haloR
-                ),
-                radius = haloR,
-                center = c
-            )
-
-            // Frosted outer disc
-            drawCircle(
-                brush = Brush.verticalGradient(listOf(outerTop, outerBottom)),
+                color = outerFill,
                 radius = outerR,
                 center = c
             )
 
-            // Luminous glowing accent ring
+            // Crisp 1.5dp solid outer border
             drawCircle(
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        glow.copy(alpha = if (isDark) 0.92f else 0.65f),
-                        glow.copy(alpha = if (isDark) 0.48f else 0.28f),
-                        glow.copy(alpha = if (isDark) 0.92f else 0.65f)
-                    ),
-                    center = c
-                ),
-                radius = outerR - 2.dp.toPx(),
-                center = c,
-                style = Stroke(width = if (isDark) 3.5.dp.toPx() else 2.2.dp.toPx())
-            )
-
-            // Crisp specular outer rim
-            drawCircle(
-                color = glassRim,
+                color = outerBorder,
                 radius = outerR,
                 center = c,
-                style = Stroke(width = 1.dp.toPx())
+                style = Stroke(width = 1.5.dp.toPx())
             )
 
-            // Inner track groove separating direction ring from OK center
+            // Inner track ring separating directional pad from OK button
             drawCircle(
-                color = borderSubtle,
-                radius = outerR * 0.44f,
+                color = innerTrack.copy(alpha = 0.45f),
+                radius = outerR * 0.45f,
                 center = c,
                 style = Stroke(width = 1.dp.toPx())
             )
 
             // Directional chevrons (Up, Down, Left, Right)
-            val chevronOffset = outerR * 0.69f
+            val chevronOffset = outerR * 0.71f
             val chSize = 7.dp.toPx()
             val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
 
@@ -363,13 +307,13 @@ fun GlowingCircularDPad(
             drawPath(rightPath, color = arrowColor, style = stroke)
         }
 
-        // 4 quadrant tap targets positioned cleanly around OK
-        val quadW = size * 0.36f
-        val quadH = size * 0.27f
+        // 4 quadrant tap targets (>= 48dp guaranteed)
+        val quadW = (size * 0.38f).coerceAtLeast(48.dp)
+        val quadH = (size * 0.28f).coerceAtLeast(48.dp)
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 12.dp)
+                .padding(top = 8.dp)
                 .size(quadW, quadH)
                 .clip(CircleShape)
                 .semantics { contentDescription = "Up" }
@@ -378,7 +322,7 @@ fun GlowingCircularDPad(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 12.dp)
+                .padding(bottom = 8.dp)
                 .size(quadW, quadH)
                 .clip(CircleShape)
                 .semantics { contentDescription = "Down" }
@@ -387,7 +331,7 @@ fun GlowingCircularDPad(
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 12.dp)
+                .padding(start = 8.dp)
                 .size(quadH, quadW)
                 .clip(CircleShape)
                 .semantics { contentDescription = "Left" }
@@ -396,19 +340,24 @@ fun GlowingCircularDPad(
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 12.dp)
+                .padding(end = 8.dp)
                 .size(quadH, quadW)
                 .clip(CircleShape)
                 .semantics { contentDescription = "Right" }
                 .clickable(role = Role.Button) { trigger(onRight) }
         )
 
-        // Glowing center OK button
-        val okSize = size * 0.34f
+        // Solid primary center OK button
+        val okSize = (size * 0.35f).coerceAtLeast(56.dp)
         val okInteraction = remember { MutableInteractionSource() }
         val okPressed by okInteraction.collectIsPressedAsState()
-        val okScale by animateFloatAsState(if (okPressed) 0.92f else 1f, label = "okScale")
-        val okTop = resolveKeyFaceTop(palette.accent, palette, Color.White)
+        val okScale by animateFloatAsState(
+            targetValue = if (okPressed) 0.93f else 1f,
+            animationSpec = tween(durationMillis = 150),
+            label = "okScale"
+        )
+        val pressBlend = if (palette.isDark) Color.White else palette.textMain
+        val okFill = if (okPressed) lerp(palette.accent, pressBlend, 0.14f) else palette.accent
 
         Box(
             modifier = Modifier
@@ -417,15 +366,10 @@ fun GlowingCircularDPad(
                     scaleX = okScale
                     scaleY = okScale
                 }
-                .shadow(
-                    elevation = 14.dp,
-                    shape = CircleShape,
-                    ambientColor = glow.copy(alpha = 0.65f),
-                    spotColor = glow.copy(alpha = 0.65f)
-                )
                 .clip(CircleShape)
-                .background(Brush.verticalGradient(listOf(okTop, palette.accent)), CircleShape)
-                .border(1.2.dp, Color.White.copy(alpha = if (isDark) 0.30f else 0.65f), CircleShape)
+                .background(okFill, CircleShape)
+                .border(1.dp, palette.outline, CircleShape)
+                .semantics { contentDescription = "OK" }
                 .clickable(interactionSource = okInteraction, indication = null, role = Role.Button) {
                     trigger(onOk)
                 },
@@ -433,8 +377,8 @@ fun GlowingCircularDPad(
         ) {
             Text(
                 text = "OK",
-                color = Color.White,
-                fontSize = 17.sp,
+                color = palette.onAccent,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -442,8 +386,7 @@ fun GlowingCircularDPad(
 }
 
 /**
- * Vertical frosted glass capsule rocker (`+` / label / `−`) flanking [GlowingCircularDPad]
- * for Volume and Channel controls.
+ * Solid themed vertical capsule rocker (`+` / label / `−`) for Volume and Channel controls.
  */
 @Composable
 fun GlassVerticalRocker(
@@ -451,12 +394,10 @@ fun GlassVerticalRocker(
     onUp: () -> Unit,
     onDown: () -> Unit,
     modifier: Modifier = Modifier,
-    height: Dp = 196.dp
+    height: Dp = 200.dp
 ) {
     val palette = LocalTvPalette.current
-    val isDark = palette.isDark
-    val shape = RoundedCornerShape(30.dp)
-    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.50f) else DepthShadow.copy(alpha = 0.70f)
+    val shape = RoundedCornerShape(28.dp)
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
@@ -468,17 +409,17 @@ fun GlassVerticalRocker(
 
     Column(
         modifier = modifier
-            .height(height)
-            .shadow(6.dp, shape, ambientColor = shadowColor, spotColor = shadowColor)
+            .height(height.coerceAtLeast(160.dp))
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)), shape)
-            .border(1.dp, GlassBorder, shape),
+            .background(palette.panel, shape)
+            .border(1.dp, palette.borderSubtle, shape),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .semantics { contentDescription = "$label Up" }
                 .clickable(role = Role.Button) { fire(onUp) },
             contentAlignment = Alignment.Center
         ) {
@@ -489,17 +430,29 @@ fun GlassVerticalRocker(
                 fontWeight = FontWeight.SemiBold
             )
         }
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            thickness = 0.8.dp,
+            color = BorderSubtle
+        )
         Text(
             text = label,
             color = TextDim,
             fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.padding(vertical = 6.dp)
+        )
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            thickness = 0.8.dp,
+            color = BorderSubtle
         )
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .semantics { contentDescription = "$label Down" }
                 .clickable(role = Role.Button) { fire(onDown) },
             contentAlignment = Alignment.Center
         ) {
@@ -514,84 +467,74 @@ fun GlassVerticalRocker(
 }
 
 /**
- * Frosted glassmorphic 6-tab bottom navigation bar preserving all TvRemote tabs.
+ * Primary top navigation strip placing **Remote** and **Tools** first and visually prominent,
+ * followed by secondary tabs (Touchpad, Apps). Horizontally scrollable at large font scales so
+ * labels never clip, with >= 48dp touch targets and solid Material 3 surfaces.
  */
 @Composable
-fun GlassFloatingNavBar(
+fun DeckoraTopTabStrip(
     tabs: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
     iconContent: @Composable (index: Int, tint: Color) -> Unit
 ) {
     val palette = LocalTvPalette.current
-    val isDark = palette.isDark
-    val activeColor = if (isDark) palette.dpadGlow else palette.accent
-    val pillBg = activeColor.copy(alpha = if (isDark) 0.18f else 0.12f)
-    val pillBorder = activeColor.copy(alpha = if (isDark) 0.45f else 0.28f)
-    val barShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-
-    Column(
-        modifier = Modifier
+    Row(
+        modifier = modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = 14.dp,
-                shape = barShape,
-                ambientColor = if (isDark) Color.Black else DepthShadow,
-                spotColor = if (isDark) Color.Black else DepthShadow
-            )
-            .clip(barShape)
-            .background(NavBarGlass)
-            .border(1.dp, GlassBorder, barShape)
-            .navigationBarsPadding()
-            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            tabs.forEachIndexed { index, label ->
-                val selected = selectedIndex == index
-                val tint = if (selected) activeColor else TextDim
-                val textColor = if (selected) TextMain else TextDim
-                val itemShape = RoundedCornerShape(16.dp)
-                val padV by animateDpAsState(if (selected) 6.dp else 5.dp, label = "navPad")
+        tabs.forEachIndexed { index, label ->
+            val isSelected = selectedIndex == index
+            val isPrimaryEntry = index <= 1 // Remote & Tools are the primary entries
+            val shape = RoundedCornerShape(14.dp)
+            val bgColor = when {
+                isSelected -> palette.primaryContainer
+                isPrimaryEntry -> palette.panelElevated
+                else -> palette.panel
+            }
+            val borderColor = when {
+                isSelected -> palette.accent
+                isPrimaryEntry -> palette.outline
+                else -> palette.borderSubtle
+            }
+            val contentColor = if (isSelected) palette.onPrimaryContainer else palette.textMain
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(itemShape)
-                        .then(
-                            if (selected) {
-                                Modifier
-                                    .background(pillBg, itemShape)
-                                    .border(1.dp, pillBorder, itemShape)
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .clickable { onSelect(index) }
-                        .padding(vertical = padV, horizontal = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    iconContent(index, tint)
-                    Text(
-                        text = label,
-                        color = textColor,
-                        fontSize = 10.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(shape)
+                    .background(bgColor, shape)
+                    .border(if (isSelected) 1.5.dp else 1.dp, borderColor, shape)
+                    .semantics {
+                        selected = isSelected
+                        contentDescription = label
+                    }
+                    .clickable(role = Role.Tab) { onSelect(index) }
+                    .padding(horizontal = if (isPrimaryEntry) 16.dp else 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                iconContent(index, if (isSelected) palette.onPrimaryContainer else if (isPrimaryEntry) palette.accent else palette.textDim)
+                Text(
+                    text = label,
+                    color = contentColor,
+                    fontSize = if (isPrimaryEntry) 14.sp else 13.sp,
+                    fontWeight = if (isSelected || isPrimaryEntry) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 }
 
 /**
- * Grouped glassmorphic section container matching Reference Image 2's Settings screen.
+ * Grouped solid Material 3 section container for Settings and Tools.
  */
 @Composable
 fun GlassSettingsGroup(
@@ -608,11 +551,11 @@ fun GlassSettingsGroup(
             color = TextDim,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp,
-            modifier = Modifier.padding(horizontal = 6.dp)
+            letterSpacing = 0.8.sp,
+            modifier = Modifier.padding(horizontal = 4.dp)
         )
         Card3D(
-            cornerRadius = 22.dp,
+            cornerRadius = 20.dp,
             contentPadding = PaddingValues(vertical = 4.dp, horizontal = 0.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
             content = content
@@ -630,8 +573,8 @@ fun GlassSettingsDivider() {
 }
 
 /**
- * Interactive settings row with leading frosted icon badge, title, optional subtitle,
- * optional value label, and trailing chevron or custom accessory.
+ * Interactive settings row with solid leading icon badge, >= 48dp height, title, subtitle,
+ * value label, and trailing chevron or custom accessory.
  */
 @Composable
 fun GlassSettingsRow(
@@ -645,15 +588,17 @@ fun GlassSettingsRow(
     onClick: (() -> Unit)? = null
 ) {
     val palette = LocalTvPalette.current
-    val resolvedTint = iconTint ?: if (palette.isDark) palette.dpadGlow else palette.accent
+    val resolvedTint = iconTint ?: palette.accent
     val rowModifier = if (onClick != null) {
         modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     } else {
         modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     }
 
@@ -665,12 +610,9 @@ fun GlassSettingsRow(
         if (icon != null) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .background(
-                        lerp(KeyBase, resolvedTint, if (palette.isDark) 0.16f else 0.12f),
-                        RoundedCornerShape(10.dp)
-                    )
-                    .border(0.8.dp, resolvedTint.copy(alpha = 0.30f), RoundedCornerShape(10.dp)),
+                    .size(36.dp)
+                    .background(palette.panelElevated, RoundedCornerShape(10.dp))
+                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 icon(resolvedTint)
@@ -713,6 +655,61 @@ fun GlassSettingsRow(
 }
 
 // ----- Vector Canvas Icons (zero external icon-pack dependency) -----
+
+@Composable
+fun ThemeModeIcon(mode: ThemeMode, tint: Color, modifier: Modifier = Modifier.size(20.dp)) {
+    Canvas(modifier = modifier) {
+        val c = Offset(size.width / 2f, size.height / 2f)
+        val stroke = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (mode) {
+            ThemeMode.LIGHT -> {
+                val r = size.minDimension * 0.22f
+                drawCircle(color = tint, radius = r, center = c, style = stroke)
+                for (i in 0 until 8) {
+                    val angle = i * (Math.PI / 4.0)
+                    val sx = (c.x + cos(angle) * (size.minDimension * 0.33f)).toFloat()
+                    val sy = (c.y + sin(angle) * (size.minDimension * 0.33f)).toFloat()
+                    val ex = (c.x + cos(angle) * (size.minDimension * 0.44f)).toFloat()
+                    val ey = (c.y + sin(angle) * (size.minDimension * 0.44f)).toFloat()
+                    drawLine(tint, Offset(sx, sy), Offset(ex, ey), strokeWidth = 1.9.dp.toPx(), cap = StrokeCap.Round)
+                }
+            }
+            ThemeMode.DARK -> {
+                val r = size.minDimension * 0.35f
+                drawArc(
+                    color = tint,
+                    startAngle = 35f,
+                    sweepAngle = 250f,
+                    useCenter = false,
+                    topLeft = Offset(c.x - r, c.y - r),
+                    size = Size(r * 2f, r * 2f),
+                    style = stroke
+                )
+                drawArc(
+                    color = tint,
+                    startAngle = 60f,
+                    sweepAngle = 150f,
+                    useCenter = false,
+                    topLeft = Offset(c.x - r * 0.55f, c.y - r * 0.85f),
+                    size = Size(r * 1.45f, r * 1.45f),
+                    style = stroke
+                )
+            }
+            ThemeMode.SYSTEM -> {
+                val r = size.minDimension * 0.36f
+                drawCircle(color = tint, radius = r, center = c, style = stroke)
+                drawArc(
+                    color = tint,
+                    startAngle = -90f,
+                    sweepAngle = 180f,
+                    useCenter = true,
+                    topLeft = Offset(c.x - r, c.y - r),
+                    size = Size(r * 2f, r * 2f)
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun GlassIconPower(tint: Color, modifier: Modifier = Modifier.size(20.dp)) {

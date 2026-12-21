@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -33,14 +35,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -61,7 +61,7 @@ fun RemoteTab(
             onDismissRequest = { showModeDialog = false },
             modifier = Modifier
                 .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
-                .border(1.dp, GlassBorder, RoundedCornerShape(24.dp)),
+                .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp)),
             containerColor = PanelElevated,
             shape = RoundedCornerShape(24.dp),
             title = { Text("Control target & mode", color = TextMain, fontWeight = FontWeight.Bold) },
@@ -73,7 +73,7 @@ fun RemoteTab(
                             label = if (active) "${mode.label} · Active" else mode.label,
                             modifier = Modifier.fillMaxWidth(),
                             base = if (active) Accent else KeyBase,
-                            faceHeight = 44.dp,
+                            faceHeight = 48.dp,
                             fontSize = 13.sp
                         ) {
                             vm.selectMode(mode)
@@ -83,7 +83,7 @@ fun RemoteTab(
                     Key3D(
                         label = "Open Radar Device Scanner",
                         modifier = Modifier.fillMaxWidth(),
-                        faceHeight = 42.dp,
+                        faceHeight = 48.dp,
                         fontSize = 13.sp
                     ) {
                         showModeDialog = false
@@ -107,22 +107,6 @@ fun RemoteTab(
         )
     }
 
-    val statusDotColor = when {
-        vm.connected -> Good
-        vm.status.startsWith("Failed") ||
-            vm.status.startsWith("TV denied") ||
-            vm.status.startsWith("No IR") ||
-            vm.status == "IR mode required" -> Danger
-        else -> Warn
-    }
-
-    val pillTitle = when (vm.connectionMode) {
-        ConnectionMode.WIFI -> "${vm.brand.label} · Wi-Fi"
-        ConnectionMode.WIFI_INPUT -> "${vm.wifiInputTarget.label} · ${vm.wifiInputTransport.label}"
-        ConnectionMode.BLUETOOTH -> "Bluetooth HID"
-        ConnectionMode.IR -> vm.selectedCustomIrRemote?.name ?: "${vm.irProfile.brand} · IR"
-    }
-
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val screenHeight = maxHeight
         val isLandscape = maxWidth > maxHeight
@@ -130,7 +114,7 @@ fun RemoteTab(
         val activeCustomRemote = if (vm.connectionMode == ConnectionMode.IR) vm.selectedCustomIrRemote else null
 
         if (isLandscape && activeCustomRemote == null && !(vm.connectionMode == ConnectionMode.IR && vm.irCategory != ApplianceCategory.TV)) {
-            // ----- Landscape 2-column split layout -----
+            // ----- Landscape / Wide 2-column split layout -----
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -149,36 +133,26 @@ fun RemoteTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        GlassCircleButton(
-                            onClick = { vm.key(RemoteKey.POWER) },
-                            size = 48.dp,
-                            glowColor = Danger,
-                            contentDescription = "Power"
-                        ) {
-                            GlassIconPower(tint = DangerText, modifier = Modifier.size(20.dp))
-                        }
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            GlassPillSelector(
-                                title = pillTitle,
-                                subtitle = vm.status,
-                                statusColor = statusDotColor,
-                                onClick = { showModeDialog = true }
-                            )
-                        }
-                        GlassCircleButton(
-                            onClick = onOpenSettings,
-                            size = 48.dp,
-                            glowColor = SecondaryAccent,
-                            contentDescription = "Settings"
-                        ) { tint ->
-                            GlassIconMenu(tint = tint)
-                        }
+                        Key3D(
+                            label = "Power",
+                            modifier = Modifier.weight(1f),
+                            base = Danger,
+                            faceHeight = 48.dp,
+                            fontSize = 14.sp
+                        ) { vm.key(RemoteKey.POWER) }
+                        Key3D(
+                            label = "Mode: ${vm.connectionMode.label}",
+                            modifier = Modifier.weight(1.4f),
+                            base = PanelElevated,
+                            faceHeight = 48.dp,
+                            fontSize = 13.sp
+                        ) { showModeDialog = true }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Key3D("Back", Modifier.weight(1f), base = PanelElevated, faceHeight = 64.dp, fontSize = 15.sp) {
+                        Key3D("Back", Modifier.weight(1f), base = PanelElevated, faceHeight = 56.dp, fontSize = 15.sp) {
                             vm.key(RemoteKey.BACK)
                         }
-                        Key3D("Home", Modifier.weight(1f), base = PanelElevated, faceHeight = 64.dp, fontSize = 15.sp) {
+                        Key3D("Home", Modifier.weight(1f), base = PanelElevated, faceHeight = 56.dp, fontSize = 15.sp) {
                             vm.key(RemoteKey.HOME)
                         }
                     }
@@ -235,262 +209,234 @@ fun RemoteTab(
             return@BoxWithConstraints
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // ----- Top Bar: Power + Tappable Status Chip + Settings -----
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                GlassCircleButton(
-                    onClick = { vm.key(RemoteKey.POWER) },
-                    size = 48.dp,
-                    glowColor = Danger,
-                    contentDescription = "Power"
-                ) {
-                    GlassIconPower(tint = DangerText, modifier = Modifier.size(20.dp))
-                }
-
-                GlassPillSelector(
-                    title = pillTitle,
-                    subtitle = vm.status,
-                    statusColor = statusDotColor,
-                    onClick = { showModeDialog = true }
-                )
-
-                GlassCircleButton(
-                    onClick = onOpenSettings,
-                    size = 48.dp,
-                    glowColor = SecondaryAccent,
-                    contentDescription = "Settings"
-                ) { tint ->
-                    GlassIconMenu(tint = tint)
-                }
-            }
-
-            vm.updateInfo?.let { info ->
-                Card3D(
-                    cornerRadius = 18.dp,
-                    elevated = true,
-                    accentBorder = Accent,
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Version ${info.version} is ready",
-                            color = TextMain,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Key3D(
-                            if (vm.busy) "Updating..." else "Update",
-                            Modifier.width(110.dp),
-                            base = Accent,
-                            faceHeight = 48.dp,
-                            fontSize = 14.sp
-                        ) { if (!vm.busy) vm.installUpdate() }
-                    }
-                    AnimatedVisibility(visible = vm.busy) {
-                        UpdateProgressIndicator(vm.updateText)
-                    }
-                }
-            }
-
-            if (vm.connectionMode == ConnectionMode.WIFI_INPUT) {
-                val quickShape = RoundedCornerShape(16.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(quickShape)
-                        .background(Panel, quickShape)
-                        .border(1.dp, BorderSubtle, quickShape)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Key3D(
-                        label = "Media & HTPC",
-                        modifier = Modifier.width(116.dp),
-                        base = Accent,
-                        faceHeight = 48.dp,
-                        shape = RoundedCornerShape(12.dp),
-                        fontSize = 12.sp
-                    ) {
-                        vm.setPcToolsSubTab(PcToolsSubTab.MEDIA_HTPC)
-                        onOpenTools()
-                    }
-                    Key3D(
-                        label = "Presenter",
-                        modifier = Modifier.width(96.dp),
-                        base = KeyBase,
-                        faceHeight = 48.dp,
-                        shape = RoundedCornerShape(12.dp),
-                        fontSize = 12.sp
-                    ) {
-                        vm.setPcToolsSubTab(PcToolsSubTab.PRESENTER)
-                        onOpenTools()
-                    }
-                    Key3D(
-                        label = "Scan PC QR",
-                        modifier = Modifier.width(104.dp),
-                        base = SecondaryAccent,
-                        faceHeight = 48.dp,
-                        shape = RoundedCornerShape(12.dp),
-                        fontSize = 12.sp
-                    ) {
-                        onScanPcQr()
-                    }
-                }
-            }
-
-            if (vm.connectionMode == ConnectionMode.IR) {
-                IrHeaderCard(vm)
-            }
-
-            if (activeCustomRemote != null) {
-                CustomIrRemoteGrid(vm, activeCustomRemote)
-            } else if (vm.connectionMode == ConnectionMode.IR && vm.irCategory != ApplianceCategory.TV) {
-                IrAppliancePanel(vm)
-            } else {
-                // Upper-third breathing space on tall screens so D-pad, Volume, and Back sit in the lower two-thirds
-                if (!isCompactHeight && vm.connectionMode != ConnectionMode.IR && vm.updateInfo == null) {
-                    Spacer(modifier = Modifier.height((screenHeight * 0.14f).coerceIn(28.dp, 96.dp)))
-                }
-
-                // ----- Main Ergonomic Cluster (Lower Two-Thirds): 64dp Vol + Subtle-3D D-Pad + 64dp Ch -----
+                // ----- Compact Remote Action Row: Power + Control Mode -----
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    GlassVerticalRocker(
-                        label = "Vol",
-                        onUp = { vm.key(RemoteKey.VOL_UP) },
-                        onDown = { vm.key(RemoteKey.VOL_DOWN) },
-                        modifier = Modifier.width(64.dp),
-                        height = 204.dp
-                    )
-
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.Center
+                    GlassCircleButton(
+                        onClick = { vm.key(RemoteKey.POWER) },
+                        size = 48.dp,
+                        glowColor = Danger,
+                        contentDescription = "Power"
                     ) {
-                        GlowingCircularDPad(
-                            onUp = { vm.key(RemoteKey.UP) },
-                            onDown = { vm.key(RemoteKey.DOWN) },
-                            onLeft = { vm.key(RemoteKey.LEFT) },
-                            onRight = { vm.key(RemoteKey.RIGHT) },
-                            onOk = { vm.key(RemoteKey.OK) },
-                            size = if (isCompactHeight) 184.dp else 212.dp
+                        GlassIconPower(tint = DangerText, modifier = Modifier.size(20.dp))
+                    }
+                    Key3D(
+                        label = "Mode: ${vm.connectionMode.label}",
+                        modifier = Modifier.weight(1f),
+                        base = PanelElevated,
+                        faceHeight = 48.dp,
+                        fontSize = 13.sp
+                    ) { showModeDialog = true }
+                    Key3D(
+                        label = "Mute",
+                        modifier = Modifier.width(88.dp),
+                        base = Panel,
+                        faceHeight = 48.dp,
+                        fontSize = 13.sp
+                    ) { vm.key(RemoteKey.MUTE) }
+                }
+
+                vm.updateInfo?.let { info ->
+                    Card3D(
+                        cornerRadius = 18.dp,
+                        elevated = true,
+                        accentBorder = Accent,
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Version ${info.version} is ready",
+                                color = TextMain,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Key3D(
+                                if (vm.busy) "Updating..." else "Update",
+                                Modifier.width(110.dp),
+                                base = Accent,
+                                faceHeight = 48.dp,
+                                fontSize = 14.sp
+                            ) { if (!vm.busy) vm.installUpdate() }
+                        }
+                        AnimatedVisibility(visible = vm.busy) {
+                            UpdateProgressIndicator(vm.updateText)
+                        }
+                    }
+                }
+
+                if (vm.connectionMode == ConnectionMode.WIFI_INPUT) {
+                    val quickShape = RoundedCornerShape(16.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(quickShape)
+                            .background(Panel, quickShape)
+                            .border(1.dp, BorderSubtle, quickShape)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Key3D(
+                            label = "Media & HTPC",
+                            modifier = Modifier.width(120.dp),
+                            base = Accent,
+                            faceHeight = 48.dp,
+                            shape = RoundedCornerShape(12.dp),
+                            fontSize = 12.sp
+                        ) {
+                            vm.setPcToolsSubTab(PcToolsSubTab.MEDIA_HTPC)
+                            onOpenTools()
+                        }
+                        Key3D(
+                            label = "Presenter",
+                            modifier = Modifier.width(100.dp),
+                            base = KeyBase,
+                            faceHeight = 48.dp,
+                            shape = RoundedCornerShape(12.dp),
+                            fontSize = 12.sp
+                        ) {
+                            vm.setPcToolsSubTab(PcToolsSubTab.PRESENTER)
+                            onOpenTools()
+                        }
+                        Key3D(
+                            label = "Scan PC QR",
+                            modifier = Modifier.width(108.dp),
+                            base = SecondaryAccent,
+                            faceHeight = 48.dp,
+                            shape = RoundedCornerShape(12.dp),
+                            fontSize = 12.sp
+                        ) {
+                            onScanPcQr()
+                        }
+                    }
+                }
+
+                if (vm.connectionMode == ConnectionMode.IR) {
+                    IrHeaderCard(vm)
+                }
+
+                if (activeCustomRemote != null) {
+                    CustomIrRemoteGrid(vm, activeCustomRemote)
+                } else if (vm.connectionMode == ConnectionMode.IR && vm.irCategory != ApplianceCategory.TV) {
+                    IrAppliancePanel(vm)
+                } else {
+                    if (!isCompactHeight && vm.connectionMode != ConnectionMode.IR && vm.updateInfo == null) {
+                        Spacer(modifier = Modifier.height((screenHeight * 0.06f).coerceIn(8.dp, 36.dp)))
+                    }
+
+                    // ----- Main Ergonomic Cluster: Solid Vol Rocker + Solid Circular D-Pad + Solid Ch Rocker -----
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        GlassVerticalRocker(
+                            label = "Vol",
+                            onUp = { vm.key(RemoteKey.VOL_UP) },
+                            onDown = { vm.key(RemoteKey.VOL_DOWN) },
+                            modifier = Modifier.width(64.dp),
+                            height = 204.dp
+                        )
+
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            GlowingCircularDPad(
+                                onUp = { vm.key(RemoteKey.UP) },
+                                onDown = { vm.key(RemoteKey.DOWN) },
+                                onLeft = { vm.key(RemoteKey.LEFT) },
+                                onRight = { vm.key(RemoteKey.RIGHT) },
+                                onOk = { vm.key(RemoteKey.OK) },
+                                size = if (isCompactHeight) 184.dp else 212.dp
+                            )
+                        }
+
+                        GlassVerticalRocker(
+                            label = "Ch",
+                            onUp = { vm.key(RemoteKey.CH_UP) },
+                            onDown = { vm.key(RemoteKey.CH_DOWN) },
+                            modifier = Modifier.width(64.dp),
+                            height = 204.dp
                         )
                     }
 
-                    GlassVerticalRocker(
-                        label = "Ch",
-                        onUp = { vm.key(RemoteKey.CH_UP) },
-                        onDown = { vm.key(RemoteKey.CH_DOWN) },
-                        modifier = Modifier.width(64.dp),
-                        height = 204.dp
-                    )
-                }
+                    // ----- Primary Thumb-Zone Navigation Row (Back / Home) -----
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Key3D("Back", Modifier.weight(1f), base = PanelElevated, faceHeight = 56.dp, fontSize = 15.sp) {
+                            vm.key(RemoteKey.BACK)
+                        }
+                        Key3D("Home", Modifier.weight(1f), base = PanelElevated, faceHeight = 56.dp, fontSize = 15.sp) {
+                            vm.key(RemoteKey.HOME)
+                        }
+                    }
 
-                // ----- Main 64dp Back / Home / Mute Row (Lower Thumb Zone) -----
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Key3D("Back", Modifier.weight(1f), base = PanelElevated, faceHeight = 64.dp, fontSize = 15.sp) {
-                        vm.key(RemoteKey.BACK)
+                    // ----- Secondary Controls (Menu, Source, Keyboard) >= 48dp -----
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Key3D("Menu", Modifier.weight(1f), base = KeyBase, faceHeight = 48.dp, fontSize = 13.sp) {
+                            vm.key(RemoteKey.MENU)
+                        }
+                        Key3D("Source", Modifier.weight(1f), base = KeyBase, faceHeight = 48.dp, fontSize = 13.sp) {
+                            vm.key(RemoteKey.SOURCE)
+                        }
+                        Key3D("Keyboard", Modifier.weight(1f), base = SecondaryAccent, faceHeight = 48.dp, fontSize = 13.sp) {
+                            onOpenKeyboard()
+                        }
                     }
-                    Key3D("Home", Modifier.weight(1f), base = PanelElevated, faceHeight = 64.dp, fontSize = 15.sp) {
-                        vm.key(RemoteKey.HOME)
-                    }
-                    Key3D("Mute", Modifier.weight(1f), base = PanelElevated, faceHeight = 64.dp, fontSize = 15.sp) {
-                        vm.key(RemoteKey.MUTE)
-                    }
-                }
 
-                // ----- Secondary Controls (Menu, Source, Keyboard, Devices) >= 48dp -----
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Key3D("Menu", Modifier.weight(1f), base = KeyBase, faceHeight = 48.dp, fontSize = 13.sp) {
-                        vm.key(RemoteKey.MENU)
+                    // ----- Solid Media Transport Bar (<<, Play, Pause, >>) >= 48dp -----
+                    val pillShape = RoundedCornerShape(16.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(pillShape)
+                            .background(Panel, pillShape)
+                            .border(1.dp, BorderSubtle, pillShape)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MediaTransportPillButton("Rewind", { vm.key(RemoteKey.REWIND) }, Modifier.weight(1f)) { tint ->
+                            GlassIconRewind(tint)
+                        }
+                        MediaTransportPillButton("Play", { vm.key(RemoteKey.PLAY) }, Modifier.weight(1f)) { tint ->
+                            GlassIconPlay(tint)
+                        }
+                        MediaTransportPillButton("Pause", { vm.key(RemoteKey.PAUSE) }, Modifier.weight(1f)) { tint ->
+                            GlassIconPause(tint)
+                        }
+                        MediaTransportPillButton("Fast Forward", { vm.key(RemoteKey.FAST_FORWARD) }, Modifier.weight(1f)) { tint ->
+                            GlassIconFastForward(tint)
+                        }
                     }
-                    Key3D("Source", Modifier.weight(1f), base = KeyBase, faceHeight = 48.dp, fontSize = 13.sp) {
-                        vm.key(RemoteKey.SOURCE)
-                    }
-                    Key3D("Keyboard", Modifier.weight(1f), base = SecondaryAccent, faceHeight = 48.dp, fontSize = 13.sp) {
-                        onOpenKeyboard()
-                    }
-                }
 
-                // ----- Flat Media Transport Capsule (<<, Play, Pause, >>) >= 48dp -----
-                val pillShape = RoundedCornerShape(18.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(pillShape)
-                        .background(Panel, pillShape)
-                        .border(1.dp, BorderSubtle, pillShape)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MediaTransportPillButton("Rewind", { vm.key(RemoteKey.REWIND) }, Modifier.weight(1f)) { tint ->
-                        GlassIconRewind(tint)
-                    }
-                    MediaTransportPillButton("Play", { vm.key(RemoteKey.PLAY) }, Modifier.weight(1f)) { tint ->
-                        GlassIconPlay(tint)
-                    }
-                    MediaTransportPillButton("Pause", { vm.key(RemoteKey.PAUSE) }, Modifier.weight(1f)) { tint ->
-                        GlassIconPause(tint)
-                    }
-                    MediaTransportPillButton("Fast Forward", { vm.key(RemoteKey.FAST_FORWARD) }, Modifier.weight(1f)) { tint ->
-                        GlassIconFastForward(tint)
-                    }
+                    AdvancedControlsCard(vm)
                 }
-
-                AdvancedControlsCard(vm)
+                Spacer(modifier = Modifier.height(8.dp))
             }
-            Spacer(modifier = Modifier.height(8.dp))
         }
-    }
-}
-
-@Composable
-private fun SecondaryCircleAction(
-    label: String,
-    onClick: () -> Unit,
-    icon: @Composable (Color) -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        GlassCircleButton(
-            onClick = onClick,
-            size = 48.dp,
-            contentDescription = label
-        ) { tint ->
-            icon(tint)
-        }
-        Text(
-            text = label,
-            color = TextDim,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -503,7 +449,8 @@ private fun MediaTransportPillButton(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
             .semantics { contentDescription = label }
             .clickable(role = Role.Button, onClick = onClick)
             .padding(vertical = 10.dp),
@@ -527,7 +474,7 @@ private fun IrHeaderCard(vm: RemoteViewModel) {
     }
 
     Card3D(
-        cornerRadius = 22.dp,
+        cornerRadius = 20.dp,
         elevated = true,
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -565,15 +512,15 @@ private fun IrHeaderCard(vm: RemoteViewModel) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Key3D(
                     label = if (activeCustom != null) "Setup" else "Switch template",
-                    modifier = Modifier.width(120.dp),
+                    modifier = Modifier.width(124.dp),
                     base = Accent,
-                    faceHeight = 36.dp,
+                    faceHeight = 48.dp,
                     fontSize = 12.sp
                 ) { vm.openIrSetup(if (activeCustom != null) null else vm.irCategory) }
                 Key3D(
                     label = "Replicate IR",
-                    modifier = Modifier.width(120.dp),
-                    faceHeight = 34.dp,
+                    modifier = Modifier.width(124.dp),
+                    faceHeight = 48.dp,
                     fontSize = 12.sp
                 ) { showBuilder = true }
             }
@@ -582,7 +529,7 @@ private fun IrHeaderCard(vm: RemoteViewModel) {
             Key3D(
                 label = "Switch back to standard IR profiles",
                 modifier = Modifier.fillMaxWidth(),
-                faceHeight = 36.dp,
+                faceHeight = 48.dp,
                 fontSize = 12.sp
             ) { vm.selectCustomIrRemote(null) }
         } else {
@@ -593,7 +540,7 @@ private fun IrHeaderCard(vm: RemoteViewModel) {
                             label = category.label,
                             modifier = Modifier.weight(1f),
                             base = if (vm.irCategory == category) Accent else KeyBase,
-                            faceHeight = 36.dp,
+                            faceHeight = 48.dp,
                             fontSize = 12.sp
                         ) { vm.selectIrCategory(category) }
                     }
@@ -610,7 +557,7 @@ private fun IrHeaderCard(vm: RemoteViewModel) {
 private fun CustomIrRemoteGrid(vm: RemoteViewModel, remote: CustomIrRemote) {
     val cols = remote.columns.coerceIn(1, 4)
     Card3D(
-        cornerRadius = 24.dp,
+        cornerRadius = 20.dp,
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -644,7 +591,8 @@ private fun AdvancedControlsCard(vm: RemoteViewModel) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded },
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button) { expanded = !expanded },
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -667,7 +615,7 @@ private fun AdvancedControlsCard(vm: RemoteViewModel) {
                         Key3D(
                             label = shortcut.label,
                             modifier = Modifier.weight(1f),
-                            faceHeight = 42.dp,
+                            faceHeight = 48.dp,
                             fontSize = 12.sp
                         ) { vm.sendShortcut(shortcut) }
                     }

@@ -1,6 +1,7 @@
 package com.harold.tvremote
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,8 +23,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -40,19 +42,13 @@ import androidx.compose.ui.unit.sp
 
 internal fun resolveKeyLabelColor(resolvedBase: Color, palette: TvPalette): Color {
     val opaqueBase = compositeOverOpaque(resolvedBase, palette.bgBottom)
-    val darkText = palette.onAccent
-    val lightText = palette.textMain
-    return if (wcagContrastRatio(darkText, opaqueBase) >= wcagContrastRatio(lightText, opaqueBase)) {
-        darkText
-    } else {
-        lightText
-    }
+    val candidates = listOf(palette.textMain, palette.onAccent, Color.White, Color(0xFF0F172A))
+    return candidates.maxBy { wcagContrastRatio(it, opaqueBase) }
 }
 
 /**
- * Resolves the top specular gradient color of a [Key3D] button while capping white-lerp on
- * filled dark/colored buttons (`<= 0.12f` dark, `<= 0.14f` light) and enforcing >= 4.5:1 WCAG AA
- * contrast against [labelColor].
+ * Resolves a solid contrast-verified face tint for buttons while guaranteeing >= 4.5:1 WCAG AA
+ * contrast against [labelColor] in both Dark and Light themes.
  */
 internal fun resolveKeyFaceTop(
     resolvedBase: Color,
@@ -60,14 +56,11 @@ internal fun resolveKeyFaceTop(
     labelColor: Color
 ): Color {
     val opaqueBase = compositeOverOpaque(resolvedBase, palette.bgBottom)
-    val initialMix = when {
-        palette.isDark -> 0.12f
-        labelColor == Color.White -> 0.14f
-        else -> 0.34f
-    }
+    val blendTarget = if (palette.isDark) Color.White else palette.textMain
+    val initialMix = if (palette.isDark) 0.08f else 0.06f
     var mix = initialMix
     while (mix > 0f) {
-        val candidate = lerp(resolvedBase, Color.White, mix)
+        val candidate = lerp(resolvedBase, blendTarget, mix)
         val opaqueCandidate = compositeOverOpaque(candidate, palette.bgBottom)
         if (wcagContrastRatio(labelColor, opaqueCandidate) >= 4.55 ||
             wcagContrastRatio(labelColor, opaqueBase) < 4.55
@@ -80,12 +73,11 @@ internal fun resolveKeyFaceTop(
 }
 
 internal fun resolveBadgeTextColor(tone: Color, palette: TvPalette): Color {
-    val bgTop = lerp(tone.copy(alpha = if (palette.isDark) 0.24f else 0.16f), Color.White, 0.06f)
-    val effectiveBg = compositeOverOpaque(bgTop, compositeOverOpaque(palette.panel, palette.bgBottom))
+    val effectiveBg = lerp(palette.panel, tone, if (palette.isDark) 0.22f else 0.14f)
     val candidate = if (palette.isDark) {
         lerp(tone, Color.White, 0.55f)
     } else {
-        lerp(tone, Color.Black, 0.25f)
+        lerp(tone, Color(0xFF0F172A), 0.30f)
     }
     if (wcagContrastRatio(candidate, effectiveBg) >= 4.5) return candidate
     return if (wcagContrastRatio(palette.textMain, effectiveBg) >= wcagContrastRatio(Color.White, effectiveBg)) {
@@ -96,35 +88,42 @@ internal fun resolveBadgeTextColor(tone: Color, palette: TvPalette): Color {
 }
 
 /**
- * Flat rounded Deckora button with >= 48dp touch target, clear pressed state (scale + highlight),
- * and light haptic vibration. Subtle 3D elevation is reserved for the D-pad only.
+ * Solid Material 3 rounded Deckora button with >= 48dp touch target, clear pressed/disabled states,
+ * and light haptic feedback.
  */
 @Composable
 fun Key3D(
     label: String,
     modifier: Modifier = Modifier,
     base: Color = Color.Unspecified,
-    faceHeight: Dp = 54.dp,
-    shape: Shape = RoundedCornerShape(16.dp),
-    fontSize: TextUnit = 16.sp,
+    faceHeight: Dp = 52.dp,
+    shape: Shape = RoundedCornerShape(14.dp),
+    fontSize: TextUnit = 15.sp,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val palette = LocalTvPalette.current
     val resolvedBase = if (base == Color.Unspecified) KeyBase else base
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, label = "keyPressScale")
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.96f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "keyPressScale"
+    )
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
     val labelColor = resolveKeyLabelColor(resolvedBase, palette)
-    val fillColor = if (pressed) lerp(resolvedBase, Color.White, 0.14f) else resolvedBase
-    val borderColor = if (pressed) palette.accent.copy(alpha = 0.75f) else palette.borderSubtle
+    val pressBlendTarget = if (palette.isDark) Color.White else palette.textMain
+    val fillColor = if (pressed && enabled) lerp(resolvedBase, pressBlendTarget, 0.12f) else resolvedBase
+    val borderColor = if (pressed && enabled) palette.accent else palette.borderSubtle
 
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
             .height(faceHeight.coerceAtLeast(48.dp))
+            .alpha(if (enabled) 1f else 0.45f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -132,7 +131,12 @@ fun Key3D(
             .clip(shape)
             .background(fillColor, shape)
             .border(1.dp, borderColor, shape)
-            .clickable(interactionSource = interaction, indication = null) {
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button
+            ) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 Haptics.vibrateTap(context)
                 onClick()
@@ -152,7 +156,7 @@ fun Key3D(
 }
 
 /**
- * Clean flat rounded surface card in Deckora's Material 3 dark palette.
+ * Clean solid Material 3 rounded surface card.
  */
 @Composable
 fun Card3D(
@@ -166,7 +170,7 @@ fun Card3D(
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val surfaceColor = if (elevated) PanelElevated else Panel
-    val borderColor = accentBorder?.copy(alpha = 0.55f) ?: BorderSubtle
+    val borderColor = accentBorder ?: BorderSubtle
 
     Column(
         modifier = modifier
@@ -181,7 +185,7 @@ fun Card3D(
 }
 
 /**
- * Compact glassmorphic status/count badge pill with contrast-verified label color.
+ * Solid tonal status/count badge pill with contrast-verified label color.
  */
 @Composable
 fun Badge3D(
@@ -193,14 +197,14 @@ fun Badge3D(
     val palette = LocalTvPalette.current
     val isDark = palette.isDark
     val pillShape = RoundedCornerShape(50)
-    val bgTop = lerp(tone.copy(alpha = if (isDark) 0.24f else 0.16f), Color.White, 0.06f)
-    val bgBottom = tone.copy(alpha = if (isDark) 0.14f else 0.10f)
+    val solidBg = lerp(palette.panel, tone, if (isDark) 0.22f else 0.14f)
+    val borderColor = lerp(palette.borderSubtle, tone, 0.45f)
     val resolvedTextColor = textColor ?: resolveBadgeTextColor(tone, palette)
 
     Box(
         modifier = modifier
-            .background(Brush.verticalGradient(listOf(bgTop, bgBottom)), pillShape)
-            .border(1.dp, tone.copy(alpha = 0.45f), pillShape)
+            .background(solidBg, pillShape)
+            .border(1.dp, borderColor, pillShape)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
