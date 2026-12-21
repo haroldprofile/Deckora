@@ -107,7 +107,7 @@ fun AppsTab(
                                 Key3D(
                                     label = app.name,
                                     modifier = Modifier.weight(1f),
-                                    base = PanelElevated,
+                                    base = KeyBase,
                                     faceHeight = 58.dp,
                                     fontSize = 14.sp
                                 ) { vm.launch(app) }

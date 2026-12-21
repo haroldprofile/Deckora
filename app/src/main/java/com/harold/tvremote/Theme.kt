@@ -23,6 +23,8 @@ import kotlin.math.pow
 val DeckoraBackground = Color(0xFF0F172A)
 val DeckoraSurface = Color(0xFF1E293B)
 val DeckoraSurfaceElevated = Color(0xFF212E42)
+val DeckoraPanelElevated = Color(0xFF263349)
+val DeckoraKeyBase = Color(0xFF28354C)
 val DeckoraPrimary = Color(0xFF22D3EE)
 val DeckoraOnPrimary = Color(0xFF0F172A)
 val DeckoraPrimaryContainer = Color(0xFF164E63)
@@ -44,7 +46,8 @@ val DeckoraShadow = Color(0xFF070C18)
 // ----- Light Mode Material 3 Tokens (Crisp Cool White + Deep Cyan/Indigo) -----
 val DeckoraLightBackground = Color(0xFFF8FAFC)
 val DeckoraLightSurface = Color(0xFFFFFFFF)
-val DeckoraLightSurfaceElevated = Color(0xFFEEF2F7)
+val DeckoraLightSurfaceElevated = Color(0xFFEFF4F9)
+val DeckoraLightKeyBase = Color(0xFFE4ECF5)
 val DeckoraLightPrimary = Color(0xFF0E7490)
 val DeckoraLightOnPrimary = Color(0xFFFFFFFF)
 val DeckoraLightPrimaryContainer = Color(0xFFCFFAFE)
@@ -193,8 +196,8 @@ val DarkTvPalette = TvPalette(
     bgTop = DeckoraBackground,
     bgBottom = DeckoraBackground,
     panel = DeckoraSurface,
-    panelElevated = DeckoraSurfaceElevated,
-    keyBase = DeckoraSurface,
+    panelElevated = DeckoraPanelElevated,
+    keyBase = DeckoraKeyBase,
     accent = DeckoraPrimary,
     danger = DeckoraError,
     good = DeckoraGood,
@@ -204,7 +207,7 @@ val DarkTvPalette = TvPalette(
     borderSubtle = DeckoraBorder,
     ambientGlow = Color.Transparent,
     glassSurface = DeckoraSurface,
-    glassSurfaceElevated = DeckoraSurfaceElevated,
+    glassSurfaceElevated = DeckoraPanelElevated,
     glassBorder = DeckoraBorder,
     dpadGlow = DeckoraPrimary,
     navBarGlass = DeckoraSurface,
@@ -227,7 +230,7 @@ val LightTvPalette = TvPalette(
     bgBottom = DeckoraLightBackground,
     panel = DeckoraLightSurface,
     panelElevated = DeckoraLightSurfaceElevated,
-    keyBase = DeckoraLightSurface,
+    keyBase = DeckoraLightKeyBase,
     accent = DeckoraLightPrimary,
     danger = DeckoraLightError,
     good = DeckoraLightGood,
@@ -256,6 +259,25 @@ val LightTvPalette = TvPalette(
 
 // Backward-compatible default dark palette alias.
 val DeckoraPalette = DarkTvPalette
+
+object DeckoraTestTags {
+    const val TOP_TAB_PREFIX = "deckora_tab_"
+    const val REMOTE_ADD_APPLIANCE = "remote_add_appliance"
+    const val REMOTE_FULLSCREEN_TOGGLE = "remote_fullscreen_toggle"
+    const val REMOTE_FULLSCREEN_EXIT = "remote_fullscreen_exit"
+    const val APPLIANCE_PICKER_DIALOG = "appliance_picker_dialog"
+    const val APPLIANCE_OPTION_PREFIX = "appliance_option_"
+    const val SAVED_DEVICE_ICON_PREFIX = "saved_device_icon_"
+    const val SAVED_DEVICE_CARD_PREFIX = "saved_device_card_"
+    const val TOOLS_GRID = "tools_grid"
+    const val TOOLS_CARD_PREFIX = "tools_card_"
+    const val TOOLS_BACK_BUTTON = "tools_back_button"
+    const val CLIPBOARD_PANEL = "clipboard_panel"
+    const val FILE_TRANSFER_PANEL = "file_transfer_panel"
+    const val SETTINGS_INVITE_SHARE = "settings_invite_share"
+    const val PROGRESS_BANNER = "deckora_progress_banner"
+    const val CONNECTING_INDICATOR = "deckora_connecting_indicator"
+}
 
 val LocalTvPalette = staticCompositionLocalOf { DarkTvPalette }
 

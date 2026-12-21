@@ -279,6 +279,41 @@ class AppStore(context: Context) {
             }.apply()
         }
 
+    var lastApplianceOption: RemoteApplianceOption?
+        get() {
+            val raw = prefs.getString("last_appliance_option", null)?.trim() ?: return null
+            return RemoteApplianceOption.values().firstOrNull { it.name == raw }
+        }
+        set(value) {
+            prefs.edit().apply {
+                if (value == null) remove("last_appliance_option")
+                else putString("last_appliance_option", value.name)
+            }.apply()
+        }
+
+    var preferredFileTransport: FileTransportType?
+        get() {
+            val raw = prefs.getString("preferred_file_transport", null)?.trim() ?: return null
+            return FileTransportType.values().firstOrNull { it.name == raw }
+        }
+        set(value) {
+            prefs.edit().apply {
+                if (value == null) remove("preferred_file_transport")
+                else putString("preferred_file_transport", value.name)
+            }.apply()
+        }
+
+    fun loadClipboardHistory(): List<ClipboardHistoryItem> =
+        ClipboardHistoryCodec.decode(prefs.getString("clipboard_history", null))
+
+    fun saveClipboardHistory(items: List<ClipboardHistoryItem>) {
+        if (items.isEmpty()) {
+            prefs.edit().remove("clipboard_history").apply()
+        } else {
+            prefs.edit().putString("clipboard_history", ClipboardHistoryCodec.encode(items)).apply()
+        }
+    }
+
     var inAppCardStyle: WidgetStyle
         get() = WidgetStyle.values().firstOrNull { it.name == prefs.getString("in_app_card_style", null) }
             ?: WidgetStyle.DARK

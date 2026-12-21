@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,10 +34,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -61,7 +66,7 @@ fun MyDevicePanel(
                 label = "Scan PC Pairing QR",
                 modifier = Modifier.fillMaxWidth(),
                 base = Accent,
-                faceHeight = 46.dp,
+                faceHeight = 48.dp,
                 fontSize = 14.sp
             ) {
                 onScanPcQr()
@@ -100,7 +105,7 @@ fun MyDevicePanel(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-            Key3D("Save device", Modifier.fillMaxWidth(), base = Accent) {
+            Key3D("Save device", Modifier.fillMaxWidth(), base = Accent, faceHeight = 48.dp) {
                 val saved = vm.saveCurrentDevice(customName)
                 if (saved != null) {
                     customName = ""
@@ -119,7 +124,7 @@ fun MyDevicePanel(
                             Key3D(
                                 label = "+ ${remote.name}",
                                 modifier = Modifier.weight(1f),
-                                faceHeight = 40.dp,
+                                faceHeight = 48.dp,
                                 fontSize = 12.sp
                             ) { vm.saveCustomIrAsDevice(remote) }
                         }
@@ -133,7 +138,8 @@ fun MyDevicePanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { myDevicesExpanded = !myDevicesExpanded },
+                    .heightIn(min = 48.dp)
+                    .clickable(role = Role.Button) { myDevicesExpanded = !myDevicesExpanded },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -148,7 +154,7 @@ fun MyDevicePanel(
                         text = when {
                             vm.activeSavedDevice != null -> "Active: ${vm.activeSavedDevice?.name}"
                             vm.savedDevices.isEmpty() -> "No saved devices yet"
-                            myDevicesExpanded -> "Tap Connect or Remove on any saved device"
+                            myDevicesExpanded -> "Tap any saved device card to connect"
                             else -> "Tap Show to view ${vm.savedDevices.size} saved device(s)"
                         },
                         color = if (vm.activeSavedDevice != null) Good else TextDim,
@@ -159,77 +165,19 @@ fun MyDevicePanel(
                     label = if (myDevicesExpanded) "Hide ▲" else "Show ▼",
                     modifier = Modifier.width(88.dp),
                     base = if (myDevicesExpanded) Accent else KeyBase,
-                    faceHeight = 36.dp,
+                    faceHeight = 48.dp,
                     fontSize = 12.sp
                 ) { myDevicesExpanded = !myDevicesExpanded }
             }
 
             AnimatedVisibility(visible = myDevicesExpanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (vm.savedDevices.isEmpty()) {
-                        Text(
-                            "No saved devices yet. Pair a Wi-Fi TV, Wi-Fi Input target, Bluetooth device, or save a custom IR remote above.",
-                            color = TextDim,
-                            fontSize = 13.sp
-                        )
-                    } else {
-                        vm.savedDevices.toList().forEach { device ->
-                            val isActive = vm.activeSavedDeviceId == device.id
-                            val subtitle = when (device.type) {
-                                SavedDeviceType.WIFI_TV -> "${device.brand?.label ?: "Wi-Fi TV"} · ${device.host}"
-                                SavedDeviceType.WIFI_INPUT -> if (device.id.startsWith("winput:p2p:")) {
-                                    "Wi-Fi Direct · ${device.host}"
-                                } else {
-                                    "Wi-Fi Input · ${device.host}"
-                                }
-                                SavedDeviceType.BLUETOOTH_HID ->
-                                    "Bluetooth · ${device.btAddress}" + if (device.btMouse) " · Mouse on" else ""
-                                SavedDeviceType.CUSTOM_IR -> {
-                                    val remote = vm.customIrRemotes.firstOrNull { it.id == device.irRemoteId }
-                                    if (remote != null) {
-                                        "${remote.applianceType} · ${remote.buttons.size} buttons"
-                                    } else {
-                                        "Custom IR · ${device.irRemoteId}"
-                                    }
-                                }
-                            }
-                            Card3D(
-                                cornerRadius = 18.dp,
-                                elevated = true,
-                                accentBorder = if (isActive) DpadGlow else null,
-                                contentPadding = PaddingValues(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(device.name, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                        Text(subtitle, color = TextDim, fontSize = 12.sp)
-                                    }
-                                    Badge3D(
-                                        text = device.type.label,
-                                        tone = if (isActive) Accent else TextDim
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Key3D(
-                                        label = if (isActive) "Active" else "Connect",
-                                        modifier = Modifier.weight(1f),
-                                        base = if (isActive) Accent else KeyBase,
-                                        faceHeight = 40.dp,
-                                        fontSize = 13.sp
-                                    ) { vm.selectAndConnectSavedDevice(device) }
-                                    Key3D(
-                                        label = "Remove",
-                                        modifier = Modifier.width(104.dp),
-                                        base = Danger,
-                                        faceHeight = 40.dp,
-                                        fontSize = 13.sp
-                                    ) { vm.removeSavedDevice(device.id) }
-                                }
-                            }
-                        }
-                    }
-                }
+                SavedDevicesListContent(
+                    devices = vm.savedDevices.toList(),
+                    activeDeviceId = vm.activeSavedDeviceId,
+                    onSelectDevice = { vm.selectAndConnectSavedDevice(it) },
+                    onDeleteDevice = { vm.removeSavedDevice(it.id) },
+                    customRemotes = vm.customIrRemotes.toList()
+                )
             }
         }
 
@@ -238,59 +186,205 @@ fun MyDevicePanel(
 }
 
 @Composable
+fun SavedDevicesListContent(
+    devices: List<SavedDevice>,
+    activeDeviceId: String?,
+    onSelectDevice: (SavedDevice) -> Unit,
+    onDeleteDevice: (SavedDevice) -> Unit,
+    modifier: Modifier = Modifier,
+    customRemotes: List<CustomIrRemote> = emptyList()
+) {
+    val palette = LocalTvPalette.current
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (devices.isEmpty()) {
+            Text(
+                text = "No saved devices yet. Pair a Wi-Fi TV, Wi-Fi Input target, Bluetooth device, or save a custom IR remote above.",
+                color = palette.textDim,
+                fontSize = 13.sp
+            )
+        } else {
+            devices.forEach { device ->
+                val isActive = activeDeviceId == device.id
+                val customRemote = if (device.type == SavedDeviceType.CUSTOM_IR) {
+                    customRemotes.firstOrNull { it.id == device.irRemoteId }
+                } else {
+                    null
+                }
+                val iconKind = device.resolveIconKind(customRemote)
+                val subtitle = when (device.type) {
+                    SavedDeviceType.WIFI_TV -> "${device.brand?.label ?: "Wi-Fi TV"} · ${device.host}"
+                    SavedDeviceType.WIFI_INPUT -> when {
+                        device.id.startsWith("winput:p2p:") -> "Wi-Fi Direct · ${device.host}"
+                        device.inputTarget == WifiInputTarget.ANDROID ->
+                            "Android · ${device.host.ifBlank { device.remoteEndpoint }}"
+                        else -> "PC / Input · ${device.host.ifBlank { device.remoteEndpoint }}"
+                    }
+                    SavedDeviceType.BLUETOOTH_HID ->
+                        "Bluetooth · ${device.btAddress}" + if (device.btMouse) " · Mouse on" else ""
+                    SavedDeviceType.CUSTOM_IR -> if (customRemote != null) {
+                        "${customRemote.applianceType} · ${customRemote.buttons.size} buttons"
+                    } else {
+                        "${device.applianceCategory?.label ?: "Custom IR"} · ${device.irRemoteId}"
+                    }
+                }
+                val cardShape = RoundedCornerShape(18.dp)
+                val iconBadgeShape = RoundedCornerShape(12.dp)
+                val cardBorder = if (isActive) palette.accent else palette.borderSubtle
+                val iconBadgeBg = if (isActive) palette.primaryContainer else palette.panel
+                val iconTint = if (isActive) palette.onPrimaryContainer else palette.accent
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("${DeckoraTestTags.SAVED_DEVICE_CARD_PREFIX}${device.id}")
+                        .clip(cardShape)
+                        .background(palette.panelElevated, cardShape)
+                        .border(if (isActive) 1.5.dp else 1.dp, cardBorder, cardShape)
+                        .clickable(role = Role.Button) { onSelectDevice(device) }
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("${DeckoraTestTags.SAVED_DEVICE_ICON_PREFIX}${device.id}")
+                                .clip(iconBadgeShape)
+                                .background(iconBadgeBg, iconBadgeShape)
+                                .border(1.dp, if (isActive) palette.accent else palette.borderSubtle, iconBadgeShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            DeviceTypeIcon(
+                                kind = iconKind,
+                                tint = iconTint,
+                                modifier = Modifier.size(22.dp),
+                                contentDescription = iconKind.contentDescription
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = device.name,
+                                color = palette.textMain,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = subtitle,
+                                color = palette.textDim,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Badge3D(
+                            text = if (isActive) "Active" else device.type.label,
+                            tone = if (isActive) palette.good else palette.accent
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Key3D(
+                            label = if (isActive) "Active" else "Connect",
+                            modifier = Modifier.weight(1f),
+                            base = if (isActive) palette.accent else palette.keyBase,
+                            faceHeight = 48.dp,
+                            fontSize = 13.sp
+                        ) { onSelectDevice(device) }
+                        Key3D(
+                            label = "Remove",
+                            modifier = Modifier.width(104.dp),
+                            base = palette.danger,
+                            faceHeight = 48.dp,
+                            fontSize = 13.sp
+                        ) { onDeleteDevice(device) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun QuickControlCard(vm: RemoteViewModel) {
     val context = LocalContext.current
+    val outerPalette = LocalTvPalette.current
     val style = vm.inAppCardStyle
     val device = vm.activeSavedDevice ?: vm.savedDevices.firstOrNull()
     val customRemote = device?.takeIf { it.type == SavedDeviceType.CUSTOM_IR }
         ?.let { d -> vm.customIrRemotes.firstOrNull { it.id == d.irRemoteId } }
 
-    val cardShape = RoundedCornerShape(24.dp)
-    val cardTitleColor = TextMain
-    val cardSubColor = TextDim
-    val cardKeyBase = when (style) {
-        WidgetStyle.LIGHT -> PanelElevated
-        WidgetStyle.DARK -> KeyBase
-        WidgetStyle.GLASSMORPHISM -> PanelElevated
-    }
-    val cardModifier = when (style) {
-        WidgetStyle.LIGHT -> Modifier
-            .fillMaxWidth()
-            .background(PanelElevated, cardShape)
-            .border(1.dp, Accent.copy(alpha = 0.28f), cardShape)
-        WidgetStyle.DARK -> Modifier
-            .fillMaxWidth()
-            .background(Panel, cardShape)
-            .border(1.dp, BorderSubtle, cardShape)
-        WidgetStyle.GLASSMORPHISM -> Modifier
-            .fillMaxWidth()
-            .background(Panel, cardShape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        Accent.copy(alpha = 0.14f),
-                        SecondaryAccent.copy(alpha = 0.08f)
-                    )
-                ),
-                cardShape
-            )
-            .border(1.dp, Accent.copy(alpha = 0.32f), cardShape)
+    // Ensure Light/Dark/Glassmorphism preview styles always render with >= 4.5:1 contrast.
+    val previewPalette = when (style) {
+        WidgetStyle.LIGHT -> LightTvPalette
+        WidgetStyle.DARK -> DarkTvPalette
+        WidgetStyle.GLASSMORPHISM -> outerPalette
     }
 
-    Box(modifier = cardModifier.padding(16.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    CompositionLocalProvider(LocalTvPalette provides previewPalette) {
+        val palette = LocalTvPalette.current
+        val cardShape = RoundedCornerShape(24.dp)
+        val surfaceColor = when (style) {
+            WidgetStyle.LIGHT -> palette.panel
+            WidgetStyle.DARK -> palette.panel
+            WidgetStyle.GLASSMORPHISM -> palette.panelElevated
+        }
+        val borderColor = when (style) {
+            WidgetStyle.LIGHT -> palette.accent
+            WidgetStyle.DARK -> palette.borderSubtle
+            WidgetStyle.GLASSMORPHISM -> palette.accent
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(surfaceColor, cardShape)
+                .border(1.dp, borderColor, cardShape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (device != null) {
+                    val iconKind = device.resolveIconKind(customRemote)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.primaryContainer, RoundedCornerShape(10.dp))
+                            .border(1.dp, palette.accent, RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        DeviceTypeIcon(
+                            kind = iconKind,
+                            tint = palette.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
+                            contentDescription = iconKind.contentDescription
+                        )
+                    }
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = device?.name ?: "Quick-control card",
-                        color = cardTitleColor,
+                        color = palette.textMain,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = device?.let { "${it.type.label} · Quick controls" }
+                        text = device?.let { "${it.type.label} · Quick controls (${style.label})" }
                             ?: "Save or select a device below to enable quick controls",
-                        color = cardSubColor,
+                        color = palette.textDim,
                         fontSize = 12.sp
                     )
                 }
@@ -301,8 +395,8 @@ private fun QuickControlCard(vm: RemoteViewModel) {
                     Key3D(
                         label = candidate.label,
                         modifier = Modifier.weight(1f),
-                        base = if (style == candidate) Accent else cardKeyBase,
-                        faceHeight = 36.dp,
+                        base = if (style == candidate) palette.accent else palette.keyBase,
+                        faceHeight = 48.dp,
                         fontSize = 11.sp
                     ) { vm.setInAppCardStyle(candidate) }
                 }
@@ -319,8 +413,8 @@ private fun QuickControlCard(vm: RemoteViewModel) {
                     Key3D(
                         label = powerBtn.label,
                         modifier = Modifier.fillMaxWidth(),
-                        base = Danger,
-                        faceHeight = 44.dp,
+                        base = palette.danger,
+                        faceHeight = 48.dp,
                         fontSize = 14.sp
                     ) { vm.sendCustomIrButton(powerBtn) }
 
@@ -330,8 +424,8 @@ private fun QuickControlCard(vm: RemoteViewModel) {
                                 Key3D(
                                     label = btn.label,
                                     modifier = Modifier.weight(1f),
-                                    base = cardKeyBase,
-                                    faceHeight = 42.dp,
+                                    base = palette.keyBase,
+                                    faceHeight = 48.dp,
                                     fontSize = 12.sp
                                 ) { vm.sendCustomIrButton(btn) }
                             }
@@ -342,8 +436,8 @@ private fun QuickControlCard(vm: RemoteViewModel) {
                     Key3D(
                         label = WidgetAction.POWER.label,
                         modifier = Modifier.fillMaxWidth(),
-                        base = Danger,
-                        faceHeight = 44.dp,
+                        base = palette.danger,
+                        faceHeight = 48.dp,
                         fontSize = 14.sp
                     ) { vm.sendQuickCardAction(device, WidgetAction.POWER) }
 
@@ -352,8 +446,8 @@ private fun QuickControlCard(vm: RemoteViewModel) {
                             Key3D(
                                 label = action.label,
                                 modifier = Modifier.weight(1f),
-                                base = cardKeyBase,
-                                faceHeight = 42.dp,
+                                base = palette.keyBase,
+                                faceHeight = 48.dp,
                                 fontSize = 12.sp
                             ) { vm.sendQuickCardAction(device, action) }
                         }
@@ -363,8 +457,8 @@ private fun QuickControlCard(vm: RemoteViewModel) {
                             Key3D(
                                 label = action.label,
                                 modifier = Modifier.weight(1f),
-                                base = cardKeyBase,
-                                faceHeight = 42.dp,
+                                base = palette.keyBase,
+                                faceHeight = 48.dp,
                                 fontSize = 12.sp
                             ) { vm.sendQuickCardAction(device, action) }
                         }
@@ -378,8 +472,8 @@ private fun QuickControlCard(vm: RemoteViewModel) {
                     Key3D(
                         label = "Pin widget to home screen",
                         modifier = Modifier.fillMaxWidth(),
-                        base = Accent,
-                        faceHeight = 40.dp,
+                        base = palette.accent,
+                        faceHeight = 48.dp,
                         fontSize = 12.sp
                     ) {
                         appWidgetManager.requestPinAppWidget(

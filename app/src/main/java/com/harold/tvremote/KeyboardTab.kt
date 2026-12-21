@@ -38,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -81,7 +80,7 @@ fun KeyboardTab(vm: RemoteViewModel) {
                 label = "Full screen: Keyboard + Joystick",
                 modifier = Modifier.fillMaxWidth(),
                 base = Accent,
-                faceHeight = 46.dp,
+                faceHeight = 48.dp,
                 fontSize = 14.sp
             ) {
                 vm.setFullScreen(FullScreenMode.KEYBOARD)
@@ -90,7 +89,7 @@ fun KeyboardTab(vm: RemoteViewModel) {
                 label = "Full screen: Keyboard + Touchpad",
                 modifier = Modifier.fillMaxWidth(),
                 base = Accent,
-                faceHeight = 46.dp,
+                faceHeight = 48.dp,
                 fontSize = 14.sp
             ) {
                 vm.setFullScreen(FullScreenMode.KEYBOARD_TOUCHPAD)
@@ -400,7 +399,7 @@ internal fun FullScreenModeSwitcherPill(
             ) {
                 Text(
                     text = label,
-                    color = if (selected) palette.onAccent else TextDim,
+                    color = if (selected) palette.onAccent else palette.textMain,
                     fontSize = 11.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,

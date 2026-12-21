@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -203,7 +202,7 @@ private fun mouseBtn(label: String, modifier: Modifier = Modifier, onClick: () -
     Key3D(
         label = label,
         modifier = modifier,
-        faceHeight = 46.dp,
+        faceHeight = 48.dp,
         fontSize = 13.sp,
         onClick = onClick
     )
@@ -214,7 +213,7 @@ private fun scrollBtn(label: String, modifier: Modifier = Modifier, onClick: () 
     Key3D(
         label = label,
         modifier = modifier,
-        faceHeight = 44.dp,
+        faceHeight = 48.dp,
         fontSize = 13.sp,
         onClick = onClick
     )
@@ -225,7 +224,7 @@ private fun mediaKey(label: String, modifier: Modifier = Modifier, onClick: () -
     Key3D(
         label = label,
         modifier = modifier,
-        faceHeight = 46.dp,
+        faceHeight = 48.dp,
         fontSize = 14.sp,
         onClick = onClick
     )

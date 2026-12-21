@@ -10,7 +10,7 @@ class UiRoutingAndStateTest {
     @Test
     fun fourDeckoraTabsAndGlobalStatusBarCoordinationAreConsistent() {
         assertEquals(
-            listOf("Remote", "Tools", "Touchpad", "Apps"),
+            listOf("Remote", "Touchpad", "Tools", "Apps"),
             appTabs
         )
         // All 4 primary tabs show the unified top bar + top tab strip when not fullscreen and not in IR setup
@@ -19,6 +19,7 @@ class UiRoutingAndStateTest {
             assertFalse(shouldShowGlobalStatusBar(tab = tab, isFullScreen = true, irSetupOpen = false))
             assertFalse(shouldShowGlobalStatusBar(tab = tab, isFullScreen = false, irSetupOpen = true))
         }
+        assertFalse(isLandscapeFullScreenMode(FullScreenMode.REMOTE))
     }
 
     @Test

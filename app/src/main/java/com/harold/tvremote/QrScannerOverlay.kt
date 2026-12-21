@@ -54,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -520,13 +519,13 @@ fun QrScannerOverlay(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Scan PC Pairing QR",
-                            color = TextMain,
+                            color = palette.textMain,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "Zero-account setup via tvremote://pair",
-                            color = TextDim,
+                            color = palette.textDim,
                             fontSize = 12.sp
                         )
                     }
@@ -535,7 +534,7 @@ fun QrScannerOverlay(
                             label = if (torchOn) "Torch ON" else "Torch",
                             modifier = Modifier.width(88.dp),
                             base = if (torchOn) Warn else KeyBase,
-                            faceHeight = 38.dp,
+                            faceHeight = 48.dp,
                             fontSize = 12.sp
                         ) {
                             torchOn = !torchOn
@@ -543,9 +542,9 @@ fun QrScannerOverlay(
                     }
                     Key3D(
                         label = "Close",
-                        modifier = Modifier.width(78.dp),
+                        modifier = Modifier.width(84.dp),
                         base = KeyBase,
-                        faceHeight = 38.dp,
+                        faceHeight = 48.dp,
                         fontSize = 12.sp
                     ) {
                         onDismiss()
@@ -560,8 +559,8 @@ fun QrScannerOverlay(
                             .fillMaxWidth()
                             .height(250.dp)
                             .clip(previewShape)
-                            .background(Color.Black.copy(alpha = 0.72f), previewShape)
-                            .border(1.dp, GlassBorder, previewShape),
+                            .background(Color(0xFF0F172A), previewShape)
+                            .border(1.dp, palette.borderSubtle, previewShape),
                         contentAlignment = Alignment.Center
                     ) {
                         if (hasCameraPerm) {
@@ -599,7 +598,7 @@ fun QrScannerOverlay(
                             Box(
                                 modifier = Modifier
                                     .size(168.dp)
-                                    .border(2.dp, palette.dpadGlow.copy(alpha = 0.85f), RoundedCornerShape(18.dp))
+                                    .border(2.dp, palette.accent, RoundedCornerShape(18.dp))
                             )
                         } else {
                             Column(
@@ -609,7 +608,7 @@ fun QrScannerOverlay(
                             ) {
                                 Text(
                                     text = "Camera permission is needed to scan the QR code.",
-                                    color = Color.White,
+                                    color = Color(0xFFF1F5F9),
                                     fontSize = 13.sp,
                                     textAlign = TextAlign.Center
                                 )
@@ -617,7 +616,7 @@ fun QrScannerOverlay(
                                     label = "Grant Camera Permission",
                                     modifier = Modifier.width(210.dp),
                                     base = Accent,
-                                    faceHeight = 40.dp,
+                                    faceHeight = 48.dp,
                                     fontSize = 12.sp
                                 ) {
                                     permLauncher.launch(Manifest.permission.CAMERA)
@@ -628,7 +627,7 @@ fun QrScannerOverlay(
 
                     Text(
                         text = cameraStatus,
-                        color = if (isErrorStatus) Warn else TextDim,
+                        color = if (isErrorStatus) palette.warn else palette.textDim,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -638,13 +637,13 @@ fun QrScannerOverlay(
                 Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
                     Text(
                         text = "Manual Pairing URI",
-                        color = TextMain,
+                        color = palette.textMain,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "Paste the tvremote://pair?... URI shown by your PC companion if camera is unavailable.",
-                        color = TextDim,
+                        color = palette.textDim,
                         fontSize = 12.sp
                     )
                     OutlinedTextField(
@@ -660,7 +659,7 @@ fun QrScannerOverlay(
                     if (manualError.isNotEmpty()) {
                         Text(
                             text = manualError,
-                            color = DangerText,
+                            color = palette.dangerText,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -670,7 +669,7 @@ fun QrScannerOverlay(
                             label = "Paste",
                             modifier = Modifier.weight(1f),
                             base = KeyBase,
-                            faceHeight = 42.dp,
+                            faceHeight = 48.dp,
                             fontSize = 13.sp
                         ) {
                             try {
@@ -690,7 +689,7 @@ fun QrScannerOverlay(
                             label = "Connect",
                             modifier = Modifier.weight(1f),
                             base = Accent,
-                            faceHeight = 42.dp,
+                            faceHeight = 48.dp,
                             fontSize = 13.sp
                         ) {
                             val parsed = PcPairingQrCodec.parse(manualUri)

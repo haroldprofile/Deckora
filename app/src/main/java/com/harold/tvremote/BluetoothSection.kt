@@ -169,7 +169,10 @@ fun BluetoothSection(vm: RemoteViewModel) {
                 btDiscovery.refresh()
             }
         }
-        Text(vm.status, color = TextDim, fontSize = 13.sp)
+        DeckoraConnectingBadge(
+            status = vm.status,
+            connected = vm.connected
+        )
     }
 
     SectionCardPublic("Pair with PC, laptop, or TV") {
@@ -181,10 +184,16 @@ fun BluetoothSection(vm: RemoteViewModel) {
             color = TextMain,
             fontSize = 14.sp
         )
+        DeckoraAnimatedProgressBanner(
+            title = "Scanning for Bluetooth devices",
+            detail = btScanState.statusMessage.ifBlank { "Discovering nearby Bluetooth HID & audio targets..." },
+            active = btScanState.scanning
+        )
         Key3D(
             label = if (btScanState.scanning) "Scanning for Bluetooth devices..." else "Scan for Bluetooth devices",
             modifier = Modifier.fillMaxWidth(),
-            base = Accent
+            base = Accent,
+            faceHeight = 48.dp
         ) {
             if (btScanState.scanning) {
                 btDiscovery.stopDiscovery()
@@ -192,7 +201,7 @@ fun BluetoothSection(vm: RemoteViewModel) {
                 startBluetoothScanFlow()
             }
         }
-        Key3D("Make phone discoverable", Modifier.fillMaxWidth()) {
+        Key3D("Make phone discoverable", Modifier.fillMaxWidth(), faceHeight = 48.dp) {
             if (problem == null) {
                 vm.prepareBluetoothHidForPairing()
                 discoverable.launch(
@@ -203,7 +212,7 @@ fun BluetoothSection(vm: RemoteViewModel) {
                 startBluetoothScanFlow()
             }
         }
-        Key3D("Refresh paired devices", Modifier.fillMaxWidth()) {
+        Key3D("Refresh paired devices", Modifier.fillMaxWidth(), faceHeight = 48.dp) {
             refresh++
             btDiscovery.refresh()
         }
@@ -262,8 +271,8 @@ fun BluetoothSection(vm: RemoteViewModel) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(rowShape)
-                            .background(GlassSurface, rowShape)
-                            .border(1.dp, if (selected) DpadGlow else GlassBorder, rowShape)
+                            .background(PanelElevated, rowShape)
+                            .border(1.dp, if (selected) Accent else BorderSubtle, rowShape)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -275,7 +284,7 @@ fun BluetoothSection(vm: RemoteViewModel) {
                             if (selected && vm.connected) "Connected" else "Connect",
                             Modifier.padding(start = 8.dp).width(104.dp),
                             base = if (selected) Accent else KeyBase,
-                            faceHeight = 38.dp,
+                            faceHeight = 48.dp,
                             fontSize = 13.sp
                         ) {
                             btDiscovery.prepareForConnect()
@@ -313,7 +322,7 @@ fun BluetoothSection(vm: RemoteViewModel) {
                         availableExpanded -> "Tap Pair to bond and connect"
                         else -> "Tap Show to view ${btScanState.availableDevices.size} available device(s)"
                     },
-                    color = if (btScanState.scanning) DpadGlow else TextDim,
+                    color = if (btScanState.scanning) AccentText else TextDim,
                     fontSize = 12.sp
                 )
             }
@@ -321,7 +330,7 @@ fun BluetoothSection(vm: RemoteViewModel) {
                 label = if (availableExpanded) "Hide ▲" else "Show ▼",
                 modifier = Modifier.width(88.dp),
                 base = if (availableExpanded) Accent else KeyBase,
-                faceHeight = 36.dp,
+                faceHeight = 48.dp,
                 fontSize = 12.sp
             ) { availableExpanded = !availableExpanded }
         }
@@ -351,8 +360,8 @@ fun BluetoothSection(vm: RemoteViewModel) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(rowShape)
-                            .background(GlassSurface, rowShape)
-                            .border(1.dp, GlassBorder, rowShape)
+                            .background(PanelElevated, rowShape)
+                            .border(1.dp, BorderSubtle, rowShape)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -368,7 +377,7 @@ fun BluetoothSection(vm: RemoteViewModel) {
                             label = "Pair",
                             modifier = Modifier.padding(start = 8.dp).width(96.dp),
                             base = Accent,
-                            faceHeight = 38.dp,
+                            faceHeight = 48.dp,
                             fontSize = 13.sp
                         ) {
                             btDiscovery.pairDevice(d.address)

@@ -19,10 +19,14 @@ from __future__ import annotations
 import argparse
 import base64
 import ctypes
-from ctypes import wintypes
+try:
+    from ctypes import wintypes
+except Exception:
+    wintypes = None  # type: ignore[assignment]
 from dataclasses import dataclass, field
 import hashlib
 import hmac
+import io
 import json
 import math
 import os
@@ -57,6 +61,15 @@ DEFAULT_INPUT_PORT = 50007
 DEFAULT_WEBCAM_PORT = 8080
 DEFAULT_AUDIO_PORT = 50005
 MAX_MESSAGE_BYTES = pc_relay_server.MAX_FRAME_SIZE
+MAX_CLIPBOARD_IMAGE_BYTES = 144 * 1024
+MAX_CLIPBOARD_IMAGE_BASE64_CHARS = 196_608
+MAX_FILE_CHUNK_BYTES = 131_072
+CAPABILITIES = (
+    "clipboard_text",
+    "clipboard_image",
+    "screenshot_pull",
+    "file_transfer",
+)
 
 MOD_CTRL = 0x01
 MOD_SHIFT = 0x02
@@ -674,6 +687,345 @@ def dispatch_input_message(msg: dict, backend):
             digit = rkey.replace("DIGIT_", "", 1)
             if len(digit) == 1 and digit.isdigit():
                 backend.send_text(digit, 0)
+
+
+# ---- R4 Clipboard, Screenshot & File Transfer Helpers ----
+
+def sanitize_filename(raw: str) -> str:
+    base = str(raw or "").replace("\\", "/").split("/")[-1].replace("\x00", "").strip()
+    cleaned = "".join("_" if (ord(ch) < 32 or ch in '<>:"/\\|?*') else ch for ch in base).strip(". ")
+    if not cleaned or cleaned in (".", ".."):
+        return "deckora_file"
+    return cleaned[:180]
+
+
+def _encode_image_within_limit(pil_img, max_bytes: int = MAX_CLIPBOARD_IMAGE_BYTES) -> tuple[str, bytes] | None:
+    img = pil_img.convert("RGB")
+    w, h = img.size
+    if max(w, h) > 1280:
+        scale = 1280.0 / float(max(w, h))
+        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))))
+    for _attempt in range(3):
+        for quality in (82, 68, 54, 40):
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=quality)
+            data = buf.getvalue()
+            if len(data) <= max_bytes:
+                return "image/jpeg", data
+        nw = max(64, int(img.width * 0.72))
+        nh = max(64, int(img.height * 0.72))
+        img = img.resize((nw, nh))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=30)
+    data = buf.getvalue()
+    if len(data) <= max_bytes:
+        return "image/jpeg", data
+    return None
+
+
+class PcClipboardHelper:
+    """Cross-platform clipboard & screenshot helper using Windows stdlib ctypes (or dry-run memory)."""
+
+    def __init__(self, dry_run: bool = False, screenshot_provider=None):
+        self.dry_run = bool(dry_run)
+        self._screenshot_provider = screenshot_provider
+        self._last_text = ""
+        self._last_image_mime = "image/jpeg"
+        self._last_image_bytes = b""
+
+    def _win_set_clipboard_text(self, text: str) -> bool:
+        if detect_platform() != "windows" or wintypes is None:
+            return False
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        user32.OpenClipboard.argtypes = [wintypes.HWND]
+        user32.OpenClipboard.restype = wintypes.BOOL
+        user32.EmptyClipboard.argtypes = []
+        user32.EmptyClipboard.restype = wintypes.BOOL
+        user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+        user32.SetClipboardData.restype = wintypes.HANDLE
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = wintypes.BOOL
+
+        kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+        kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalUnlock.restype = wintypes.BOOL
+        kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalFree.restype = wintypes.HGLOBAL
+
+        encoded = (text + "\0").encode("utf-16-le")
+        hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(encoded))
+        if not hmem:
+            return False
+        ptr = kernel32.GlobalLock(hmem)
+        if not ptr:
+            kernel32.GlobalFree(hmem)
+            return False
+        try:
+            ctypes.memmove(ptr, encoded, len(encoded))
+        finally:
+            kernel32.GlobalUnlock(hmem)
+
+        if not user32.OpenClipboard(None):
+            kernel32.GlobalFree(hmem)
+            return False
+        try:
+            user32.EmptyClipboard()
+            if not user32.SetClipboardData(CF_UNICODETEXT, hmem):
+                kernel32.GlobalFree(hmem)
+                return False
+            return True
+        finally:
+            user32.CloseClipboard()
+
+    def _win_get_clipboard_text(self) -> str | None:
+        if detect_platform() != "windows" or wintypes is None:
+            return None
+        CF_UNICODETEXT = 13
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+        user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+        user32.OpenClipboard.argtypes = [wintypes.HWND]
+        user32.OpenClipboard.restype = wintypes.BOOL
+        user32.GetClipboardData.argtypes = [wintypes.UINT]
+        user32.GetClipboardData.restype = wintypes.HANDLE
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = wintypes.BOOL
+        kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalUnlock.restype = wintypes.BOOL
+
+        if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+            return None
+        if not user32.OpenClipboard(None):
+            return None
+        try:
+            handle = user32.GetClipboardData(CF_UNICODETEXT)
+            if not handle:
+                return None
+            ptr = kernel32.GlobalLock(handle)
+            if not ptr:
+                return None
+            try:
+                return ctypes.wstring_at(ptr)
+            finally:
+                kernel32.GlobalUnlock(handle)
+        finally:
+            user32.CloseClipboard()
+
+    def set_clipboard(self, msg: dict) -> dict:
+        mime = str(msg.get("mime", "text/plain")).strip().lower()
+        if mime == "text/plain":
+            raw_text = msg.get("text", "")
+            text = "" if raw_text is None else str(raw_text)
+            self._last_text = text
+            if not self.dry_run and detect_platform() == "windows":
+                self._win_set_clipboard_text(text)
+            return {
+                "type": "command_result",
+                "ok": True,
+                "action": "clipboard_set",
+                "message": "PC clipboard updated",
+            }
+        if mime in ("image/jpeg", "image/png"):
+            raw_b64 = str(msg.get("imageBase64", "")).replace("\r", "").replace("\n", "").strip()
+            if len(raw_b64) > MAX_CLIPBOARD_IMAGE_BASE64_CHARS:
+                return {
+                    "type": "command_result",
+                    "ok": False,
+                    "action": "clipboard_set",
+                    "message": "Image payload exceeds frame limit",
+                }
+            try:
+                img_bytes = base64.b64decode(raw_b64, validate=True) if raw_b64 else b""
+            except Exception:
+                return {
+                    "type": "command_result",
+                    "ok": False,
+                    "action": "clipboard_set",
+                    "message": "Invalid base64 image",
+                }
+            if len(img_bytes) > MAX_CLIPBOARD_IMAGE_BYTES:
+                return {
+                    "type": "command_result",
+                    "ok": False,
+                    "action": "clipboard_set",
+                    "message": "Image exceeds 144 KB frame cap",
+                }
+            self._last_image_mime = mime
+            self._last_image_bytes = img_bytes
+            return {
+                "type": "command_result",
+                "ok": True,
+                "action": "clipboard_set",
+                "message": "Image stored on PC clipboard receiver",
+            }
+        return {
+            "type": "command_result",
+            "ok": False,
+            "action": "clipboard_set",
+            "message": f"Unsupported clipboard mime: {mime}",
+        }
+
+    def get_clipboard(self, kind: str = "any") -> dict:
+        norm = str(kind or "any").strip().lower()
+        ts = int(time.time() * 1000)
+
+        if norm in ("image", "any") and not self.dry_run:
+            try:
+                from PIL import ImageGrab  # type: ignore
+                clip_img = ImageGrab.grabclipboard()
+                if clip_img is not None and hasattr(clip_img, "convert"):
+                    encoded = _encode_image_within_limit(clip_img)
+                    if encoded is not None:
+                        mime, data = encoded
+                        return {
+                            "type": "clipboard_data",
+                            "ok": True,
+                            "mime": mime,
+                            "text": "",
+                            "imageBase64": base64.b64encode(data).decode("ascii"),
+                            "source": "pc",
+                            "timestampMs": ts,
+                            "error": "",
+                        }
+            except Exception:
+                pass
+
+        if norm in ("image", "any") and self._last_image_bytes:
+            return {
+                "type": "clipboard_data",
+                "ok": True,
+                "mime": self._last_image_mime,
+                "text": "",
+                "imageBase64": base64.b64encode(self._last_image_bytes).decode("ascii"),
+                "source": "pc",
+                "timestampMs": ts,
+                "error": "",
+            }
+
+        if norm in ("text", "any"):
+            text = self._last_text
+            if not self.dry_run and detect_platform() == "windows":
+                os_text = self._win_get_clipboard_text()
+                if os_text is not None:
+                    text = os_text
+            if text:
+                return {
+                    "type": "clipboard_data",
+                    "ok": True,
+                    "mime": "text/plain",
+                    "text": text,
+                    "imageBase64": "",
+                    "source": "pc",
+                    "timestampMs": ts,
+                    "error": "",
+                }
+
+        return {
+            "type": "clipboard_data",
+            "ok": False,
+            "mime": "text/plain",
+            "text": "",
+            "imageBase64": "",
+            "source": "pc",
+            "timestampMs": ts,
+            "error": "PC clipboard is empty",
+        }
+
+    def capture_screenshot(self) -> dict:
+        ts = int(time.time() * 1000)
+        if self._screenshot_provider is not None:
+            try:
+                res = self._screenshot_provider()
+                if isinstance(res, dict):
+                    return res
+                if isinstance(res, tuple) and len(res) == 2:
+                    mime, raw = res
+                    if len(raw) <= MAX_CLIPBOARD_IMAGE_BYTES:
+                        return {
+                            "type": "clipboard_data",
+                            "ok": True,
+                            "mime": str(mime),
+                            "text": "",
+                            "imageBase64": base64.b64encode(raw).decode("ascii"),
+                            "source": "pc_screenshot",
+                            "timestampMs": ts,
+                            "error": "",
+                        }
+            except Exception as exc:
+                return {
+                    "type": "clipboard_data",
+                    "ok": False,
+                    "mime": "image/jpeg",
+                    "text": "",
+                    "imageBase64": "",
+                    "source": "pc_screenshot",
+                    "timestampMs": ts,
+                    "error": f"Screenshot failed: {exc}",
+                }
+
+        if self.dry_run:
+            if self._last_image_bytes:
+                return {
+                    "type": "clipboard_data",
+                    "ok": True,
+                    "mime": self._last_image_mime,
+                    "text": "",
+                    "imageBase64": base64.b64encode(self._last_image_bytes).decode("ascii"),
+                    "source": "pc_screenshot",
+                    "timestampMs": ts,
+                    "error": "",
+                }
+            return {
+                "type": "clipboard_data",
+                "ok": False,
+                "mime": "image/jpeg",
+                "text": "",
+                "imageBase64": "",
+                "source": "pc_screenshot",
+                "timestampMs": ts,
+                "error": "No screenshot available in dry-run mode",
+            }
+
+        try:
+            from PIL import ImageGrab  # type: ignore
+            shot = ImageGrab.grab()
+            encoded = _encode_image_within_limit(shot)
+            if encoded is not None:
+                mime, data = encoded
+                return {
+                    "type": "clipboard_data",
+                    "ok": True,
+                    "mime": mime,
+                    "text": "",
+                    "imageBase64": base64.b64encode(data).decode("ascii"),
+                    "source": "pc_screenshot",
+                    "timestampMs": ts,
+                    "error": "",
+                }
+        except Exception:
+            pass
+
+        return {
+            "type": "clipboard_data",
+            "ok": False,
+            "mime": "image/jpeg",
+            "text": "",
+            "imageBase64": "",
+            "source": "pc_screenshot",
+            "timestampMs": ts,
+            "error": "Install Pillow (pip install pillow) or use Web Hub /clipboard Ctrl+V to paste full-res screenshots.",
+        }
 
 
 # ---- R6 Allowlisted PC App Launcher ----
@@ -1346,6 +1698,8 @@ class PcInputReceiverServer:
         app_catalog: PcAppCatalog | None = None,
         dry_run: bool = False,
         power_executor=None,
+        receive_dir: Path | None = None,
+        screenshot_provider=None,
     ):
         self.host = host
         self.port = port
@@ -1385,6 +1739,13 @@ class PcInputReceiverServer:
         self._tunnel: CloudflaredTunnel | None = None
         self._relay_room = secrets.token_urlsafe(9)
         self._relay_host_token = secrets.token_urlsafe(16)
+        self.clipboard = PcClipboardHelper(
+            dry_run=self.dry_run,
+            screenshot_provider=screenshot_provider,
+        )
+        self.receive_dir = Path(receive_dir) if receive_dir else (pc_qr.DEFAULT_CONFIG_DIR / "received")
+        self._transfers_lock = threading.Lock()
+        self._pending_transfers: dict[str, dict] = {}
 
     def start(self):
         self._running.set()
@@ -1442,6 +1803,20 @@ class PcInputReceiverServer:
     def _unregister_client(self, ch: _ClientChannel) -> None:
         with self._clients_lock:
             self._clients.discard(ch)
+        aborted = []
+        with self._transfers_lock:
+            for tid in [k for k, v in self._pending_transfers.items() if v.get("channel") is ch]:
+                aborted.append(self._pending_transfers.pop(tid))
+        for entry in aborted:
+            try:
+                entry["fh"].close()
+            except Exception:
+                pass
+            try:
+                if os.path.exists(entry["tmpPath"]):
+                    os.remove(entry["tmpPath"])
+            except OSError:
+                pass
 
     def _run_discovery(self):
         try:
@@ -1848,9 +2223,144 @@ class PcInputReceiverServer:
             )
             channel.send_json(res)
             return
+        if msg_type == "clipboard_set":
+            res = self.clipboard.set_clipboard(msg)
+            channel.send_json(res)
+            return
+        if msg_type == "clipboard_get":
+            res = self.clipboard.get_clipboard(str(msg.get("kind", "any")))
+            channel.send_json(res)
+            return
+        if msg_type == "screenshot_get":
+            res = self.clipboard.capture_screenshot()
+            channel.send_json(res)
+            return
+        if msg_type == "file_offer":
+            self._handle_file_offer(msg, channel)
+            return
+        if msg_type == "file_chunk":
+            self._handle_file_chunk(msg)
+            return
+        if msg_type == "file_complete":
+            self._handle_file_complete(msg, channel)
+            return
 
         # Existing §3.1 input events & safe unknown-type ignore
         dispatch_input_message(msg, self.backend)
+
+    def _handle_file_offer(self, msg: dict, channel: _ClientChannel) -> None:
+        tid = str(msg.get("transferId", "")).strip()
+        if not tid:
+            return
+        raw_size = msg.get("sizeBytes", 0)
+        try:
+            if isinstance(raw_size, bool):
+                size_bytes = -1
+            else:
+                size_bytes = int(raw_size)
+        except (TypeError, ValueError):
+            size_bytes = -1
+        if size_bytes < 0:
+            channel.send_json({
+                "type": "file_accept",
+                "transferId": tid,
+                "accepted": False,
+                "streamPort": 0,
+                "reason": f"Invalid negative or malformed sizeBytes ({raw_size})",
+            })
+            return
+        safe_name = sanitize_filename(str(msg.get("fileName", "deckora_file")))
+        try:
+            self.receive_dir.mkdir(parents=True, exist_ok=True)
+            base_real = os.path.realpath(str(self.receive_dir))
+            tmp_path = os.path.realpath(os.path.join(base_real, f".part_{tid}_{safe_name}"))
+            if not tmp_path.startswith(base_real + os.sep):
+                channel.send_json({"type": "file_accept", "transferId": tid, "accepted": False, "streamPort": 0, "reason": "Invalid path"})
+                return
+            fh = open(tmp_path, "wb")
+            with self._transfers_lock:
+                stale = self._pending_transfers.pop(tid, None)
+                self._pending_transfers[tid] = {
+                    "fileName": safe_name,
+                    "tmpPath": tmp_path,
+                    "baseReal": base_real,
+                    "expectedSha": str(msg.get("sha256", "")).strip().lower(),
+                    "fh": fh,
+                    "hasher": hashlib.sha256(),
+                    "channel": channel,
+                }
+            if stale is not None:
+                try:
+                    stale["fh"].close()
+                except Exception:
+                    pass
+                try:
+                    if os.path.exists(stale["tmpPath"]):
+                        os.remove(stale["tmpPath"])
+                except OSError:
+                    pass
+            channel.send_json({"type": "file_accept", "transferId": tid, "accepted": True, "streamPort": 0, "reason": ""})
+        except Exception as exc:
+            channel.send_json({"type": "file_accept", "transferId": tid, "accepted": False, "streamPort": 0, "reason": str(exc)})
+
+    def _handle_file_chunk(self, msg: dict) -> None:
+        tid = str(msg.get("transferId", "")).strip()
+        if not tid:
+            return
+        raw_b64 = str(msg.get("dataBase64", "")).replace("\r", "").replace("\n", "").strip()
+        if not raw_b64:
+            return
+        try:
+            chunk = base64.b64decode(raw_b64, validate=True)
+        except Exception:
+            return
+        if len(chunk) > MAX_FILE_CHUNK_BYTES:
+            return
+        with self._transfers_lock:
+            entry = self._pending_transfers.get(tid)
+            if not entry:
+                return
+            entry["fh"].write(chunk)
+            entry["hasher"].update(chunk)
+
+    def _handle_file_complete(self, msg: dict, channel: _ClientChannel) -> None:
+        tid = str(msg.get("transferId", "")).strip()
+        if not tid:
+            return
+        with self._transfers_lock:
+            entry = self._pending_transfers.pop(tid, None)
+        if not entry:
+            channel.send_json({"type": "file_complete", "transferId": tid, "ok": False, "sha256": "", "error": "Unknown transferId"})
+            return
+        tmp_path = entry["tmpPath"]
+        try:
+            entry["fh"].flush()
+            entry["fh"].close()
+            actual_sha = entry["hasher"].hexdigest()
+            expected_sha = entry["expectedSha"]
+            if expected_sha and actual_sha.lower() != expected_sha:
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+                channel.send_json({"type": "file_complete", "transferId": tid, "ok": False, "sha256": actual_sha, "error": "SHA-256 mismatch"})
+                return
+            dest_path = os.path.realpath(os.path.join(entry["baseReal"], entry["fileName"]))
+            if not dest_path.startswith(entry["baseReal"] + os.sep):
+                raise ValueError("Invalid destination path")
+            os.replace(tmp_path, dest_path)
+            channel.send_json({"type": "file_complete", "transferId": tid, "ok": True, "sha256": actual_sha, "error": ""})
+        except Exception as exc:
+            try:
+                entry["fh"].close()
+            except Exception:
+                pass
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            channel.send_json({"type": "file_complete", "transferId": tid, "ok": False, "sha256": "", "error": str(exc)})
 
     def _release_held_inputs(self):
         try:
@@ -1869,6 +2379,7 @@ class PcInputReceiverServer:
             "name": self.pc_name,
             "platform": self.platform_name,
             "error": error,
+            "capabilities": list(CAPABILITIES) if ok else [],
         }
 
     def _send_ack(self, client: socket.socket, ok: bool, error: str):
@@ -1902,6 +2413,19 @@ class PcInputReceiverServer:
                     s.close()
                 except OSError:
                     pass
+        with self._transfers_lock:
+            pending = list(self._pending_transfers.values())
+            self._pending_transfers.clear()
+        for entry in pending:
+            try:
+                entry["fh"].close()
+            except Exception:
+                pass
+            try:
+                if os.path.exists(entry["tmpPath"]):
+                    os.remove(entry["tmpPath"])
+            except OSError:
+                pass
 
 
 def main():

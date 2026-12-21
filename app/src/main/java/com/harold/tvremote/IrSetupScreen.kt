@@ -35,7 +35,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -92,7 +91,7 @@ fun IrSetupScreen(vm: RemoteViewModel) {
                     Key3D(
                         label = if (state.step == IrSetupStep.CATEGORY) "Close" else "Back",
                         modifier = Modifier.width(78.dp),
-                        faceHeight = 38.dp,
+                        faceHeight = 48.dp,
                         fontSize = 13.sp
                     ) {
                         vm.goBackIrSetup()
@@ -115,7 +114,7 @@ fun IrSetupScreen(vm: RemoteViewModel) {
                         label = "Done",
                         modifier = Modifier.width(72.dp),
                         base = KeyBase,
-                        faceHeight = 38.dp,
+                        faceHeight = 48.dp,
                         fontSize = 13.sp
                     ) {
                         vm.closeIrSetup()
@@ -240,7 +239,7 @@ private fun CategoryCard3D(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = category.label,
-                    color = TextMain,
+                    color = if (selected) OnPrimaryContainer else TextMain,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -249,7 +248,7 @@ private fun CategoryCard3D(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    color = TextDim,
+                    color = if (selected) OnPrimaryContainer else TextDim,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

@@ -165,4 +165,70 @@ class GlassThemeContrastTest {
             }
         }
     }
+
+    @Test
+    fun overhaulSurfaceHierarchyAndSemanticStatusesMeetWcagAa() {
+        assertEquals(Color(0xFF28354C), DarkTvPalette.keyBase)
+        assertEquals(Color(0xFF263349), DarkTvPalette.panelElevated)
+        assertEquals(Color(0xFFE4ECF5), LightTvPalette.keyBase)
+        assertEquals(Color(0xFFEFF4F9), LightTvPalette.panelElevated)
+
+        listOf("Dark" to DarkTvPalette, "Light" to LightTvPalette).forEach { (themeName, palette) ->
+            assertNotEquals("$themeName keyBase must differ from panel", palette.panel, palette.keyBase)
+            assertNotEquals("$themeName panelElevated must differ from panel", palette.panel, palette.panelElevated)
+            assertNotEquals("$themeName panel must differ from bgTop", palette.bgTop, palette.panel)
+
+            val elevatedSurfaces = listOf(
+                "bgTop" to palette.bgTop,
+                "panel" to palette.panel,
+                "panelElevated" to palette.panelElevated
+            )
+            elevatedSurfaces.forEach { (surfaceName, surfaceColor) ->
+                val effective = compositeOverOpaque(surfaceColor, palette.bgBottom)
+                val goodRatio = wcagContrastRatio(palette.good, effective)
+                val warnRatio = wcagContrastRatio(palette.warn, effective)
+                val dangerRatio = wcagContrastRatio(palette.danger, effective)
+                val accentRatio = wcagContrastRatio(palette.accent, effective)
+                assertTrue("$themeName/$surfaceName good contrast $goodRatio < 4.5", goodRatio >= 4.5)
+                assertTrue("$themeName/$surfaceName warn contrast $warnRatio < 4.5", warnRatio >= 4.5)
+                assertTrue("$themeName/$surfaceName danger contrast $dangerRatio < 4.5", dangerRatio >= 4.5)
+                assertTrue("$themeName/$surfaceName accent contrast $accentRatio < 4.5", accentRatio >= 4.5)
+            }
+
+            // Dark muted label (#94A3B8) on Dark keyBase (#28354C) must remain >= 4.5:1 (~4.8:1)
+            val dimOnKeyRatio = wcagContrastRatio(
+                palette.textDim,
+                compositeOverOpaque(palette.keyBase, palette.bgBottom)
+            )
+            assertTrue("$themeName/keyBase textDim contrast $dimOnKeyRatio < 4.5", dimOnKeyRatio >= 4.5)
+        }
+
+        // Verify DeckoraTestTags constants are populated and distinct
+        val tags = listOf(
+            DeckoraTestTags.TOP_TAB_PREFIX,
+            DeckoraTestTags.REMOTE_ADD_APPLIANCE,
+            DeckoraTestTags.REMOTE_FULLSCREEN_TOGGLE,
+            DeckoraTestTags.REMOTE_FULLSCREEN_EXIT,
+            DeckoraTestTags.APPLIANCE_PICKER_DIALOG,
+            DeckoraTestTags.APPLIANCE_OPTION_PREFIX,
+            DeckoraTestTags.SAVED_DEVICE_ICON_PREFIX,
+            DeckoraTestTags.SAVED_DEVICE_CARD_PREFIX,
+            DeckoraTestTags.TOOLS_GRID,
+            DeckoraTestTags.TOOLS_CARD_PREFIX,
+            DeckoraTestTags.TOOLS_BACK_BUTTON,
+            DeckoraTestTags.CLIPBOARD_PANEL,
+            DeckoraTestTags.FILE_TRANSFER_PANEL,
+            DeckoraTestTags.SETTINGS_INVITE_SHARE,
+            DeckoraTestTags.PROGRESS_BANNER,
+            DeckoraTestTags.CONNECTING_INDICATOR
+        )
+        assertTrue(tags.all { it.isNotBlank() })
+        assertEquals(tags.size, tags.toSet().size)
+
+        // Verify pure active-connection status detection helper
+        assertTrue(isActiveConnectionStatus("Connecting...", connected = false))
+        assertTrue(isActiveConnectionStatus("Scanning Wi-Fi...", connected = false))
+        assertFalse(isActiveConnectionStatus("Connected", connected = true))
+        assertFalse(isActiveConnectionStatus("Disconnected", connected = false))
+    }
 }

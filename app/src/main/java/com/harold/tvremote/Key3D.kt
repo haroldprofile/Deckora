@@ -117,7 +117,13 @@ fun Key3D(
     val labelColor = resolveKeyLabelColor(resolvedBase, palette)
     val pressBlendTarget = if (palette.isDark) Color.White else palette.textMain
     val fillColor = if (pressed && enabled) lerp(resolvedBase, pressBlendTarget, 0.12f) else resolvedBase
-    val borderColor = if (pressed && enabled) palette.accent else palette.borderSubtle
+    val borderColor = when {
+        pressed && enabled -> palette.accent
+        resolvedBase == palette.keyBase -> lerp(palette.borderSubtle, palette.outline, 0.45f)
+        resolvedBase != palette.panel && resolvedBase != palette.panelElevated ->
+            lerp(palette.borderSubtle, resolvedBase, 0.45f)
+        else -> palette.borderSubtle
+    }
 
     Box(
         modifier = modifier
@@ -168,9 +174,14 @@ fun Card3D(
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(10.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val palette = LocalTvPalette.current
     val shape = RoundedCornerShape(cornerRadius)
-    val surfaceColor = if (elevated) PanelElevated else Panel
-    val borderColor = accentBorder ?: BorderSubtle
+    val surfaceColor = if (elevated) palette.panelElevated else palette.panel
+    val borderColor = accentBorder ?: if (elevated) {
+        lerp(palette.borderSubtle, palette.outline, 0.40f)
+    } else {
+        palette.borderSubtle
+    }
 
     Column(
         modifier = modifier

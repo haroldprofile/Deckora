@@ -6,17 +6,22 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -42,6 +48,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -51,9 +58,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,16 +109,60 @@ class MainActivity : ComponentActivity() {
 
 val LocalRotateUi180 = compositionLocalOf { false }
 
-// Remote and Tools are the first, most prominent primary navigation entries.
+// Remote, Touchpad, and Tools lead the primary navigation sequence.
 internal val appTabs = listOf(
     "Remote",
-    "Tools",
     "Touchpad",
+    "Tools",
     "Apps"
 )
 
+internal enum class BackDismissTarget {
+    QR_SCANNER,
+    IR_SETUP,
+    OVERLAY,
+    FULL_SCREEN,
+    NONE
+}
+
+internal fun resolveBackDismissTarget(
+    showQrScanner: Boolean,
+    irSetupOpen: Boolean,
+    activeOverlay: String,
+    fullScreenMode: FullScreenMode
+): BackDismissTarget = when {
+    showQrScanner -> BackDismissTarget.QR_SCANNER
+    irSetupOpen -> BackDismissTarget.IR_SETUP
+    activeOverlay.isNotEmpty() -> BackDismissTarget.OVERLAY
+    fullScreenMode != FullScreenMode.NONE -> BackDismissTarget.FULL_SCREEN
+    else -> BackDismissTarget.NONE
+}
+
+internal fun shouldAutoExitRemoteFullScreen(
+    fullScreenMode: FullScreenMode,
+    tab: Int,
+    activeOverlay: String,
+    irSetupOpen: Boolean
+): Boolean = fullScreenMode == FullScreenMode.REMOTE &&
+    (tab != 0 || activeOverlay.isNotEmpty() || irSetupOpen)
+
 internal fun shouldShowGlobalStatusBar(tab: Int, isFullScreen: Boolean, irSetupOpen: Boolean): Boolean =
     tab >= 0 && !isFullScreen && !irSetupOpen
+
+@Composable
+fun DeckoraTopTabStripContent(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelectTab: (Int) -> Unit
+) {
+    DeckoraTopTabStrip(
+        tabs = tabs,
+        selectedIndex = selectedIndex,
+        onSelect = onSelectTab
+    ) { index, tint ->
+        NavTabIcon(index = index, tint = tint)
+    }
+}
 
 @Composable
 fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
@@ -118,10 +173,6 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    BackHandler(enabled = activeOverlay.isNotEmpty() && !showQrScanner && vm.irSetupState == null) {
-        activeOverlay = ""
-    }
-
     val isFullScreen = vm.fullScreenMode != FullScreenMode.NONE
     val landscapeFullScreen = isLandscapeFullScreenMode(vm.fullScreenMode)
     val landscapeRotate180 = isLandscapeRotation180Active(
@@ -129,6 +180,35 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
         forceRotate180 = vm.forceRotate180,
         rotateUi180 = vm.rotateUi180
     )
+
+    // Exit full-screen Remote automatically when navigating away or opening an overlay / IR wizard.
+    LaunchedEffect(vm.fullScreenMode, tab, activeOverlay, vm.irSetupState) {
+        if (shouldAutoExitRemoteFullScreen(
+                fullScreenMode = vm.fullScreenMode,
+                tab = tab,
+                activeOverlay = activeOverlay,
+                irSetupOpen = vm.irSetupState != null
+            )
+        ) {
+            vm.setFullScreen(FullScreenMode.NONE)
+        }
+    }
+
+    // BackHandler precedence: showQrScanner -> irSetupState -> activeOverlay -> fullScreenMode
+    BackHandler(
+        enabled = vm.fullScreenMode != FullScreenMode.NONE &&
+            !showQrScanner &&
+            vm.irSetupState == null &&
+            activeOverlay.isEmpty()
+    ) {
+        vm.setFullScreen(FullScreenMode.NONE)
+    }
+
+    BackHandler(
+        enabled = activeOverlay.isNotEmpty() && !showQrScanner && vm.irSetupState == null
+    ) {
+        activeOverlay = ""
+    }
 
     DisposableEffect(lifecycleOwner, vm) {
         val observer = LifecycleEventObserver { _, event ->
@@ -145,7 +225,8 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
         if (activity == null) return@SideEffect
         val targetOrientation = when {
             landscapeFullScreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            vm.fullScreenMode == FullScreenMode.TOUCHPAD -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            vm.fullScreenMode == FullScreenMode.REMOTE ||
+                vm.fullScreenMode == FullScreenMode.TOUCHPAD -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             vm.forceRotate180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
             vm.rotateUi180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
             else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -187,13 +268,16 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                                     onCycleTheme = { vm.selectThemeMode(nextThemeMode(vm.themeMode)) },
                                     onOpenSettings = { activeOverlay = "settings" }
                                 )
-                                DeckoraTopTabStrip(
+                                DeckoraTopTabStripContent(
                                     tabs = appTabs,
                                     selectedIndex = tab,
-                                    onSelect = { tab = it }
-                                ) { index, tint ->
-                                    NavTabIcon(index = index, tint = tint)
-                                }
+                                    onSelectTab = { nextTab ->
+                                        if (vm.fullScreenMode == FullScreenMode.REMOTE && nextTab != 0) {
+                                            vm.setFullScreen(FullScreenMode.NONE)
+                                        }
+                                        tab = nextTab
+                                    }
+                                )
                                 HorizontalDivider(
                                     thickness = 0.8.dp,
                                     color = BorderSubtle,
@@ -201,22 +285,7 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                                 )
                             }
                             if (vm.notice.isNotEmpty()) {
-                                val noticeShape = RoundedCornerShape(14.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                                        .background(PanelElevated, noticeShape)
-                                        .border(1.dp, Warn, noticeShape)
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = vm.notice,
-                                        color = Warn,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
+                                NoticeBanner(notice = vm.notice)
                             }
                         }
                     }
@@ -258,6 +327,30 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                     }
                     Box(modifier = contentModifier) {
                         when {
+                            vm.fullScreenMode == FullScreenMode.REMOTE -> RemoteTab(
+                                vm = vm,
+                                onOpenDevices = {
+                                    vm.setFullScreen(FullScreenMode.NONE)
+                                    activeOverlay = "devices"
+                                },
+                                onOpenSettings = {
+                                    vm.setFullScreen(FullScreenMode.NONE)
+                                    activeOverlay = "settings"
+                                },
+                                onOpenTools = {
+                                    vm.setFullScreen(FullScreenMode.NONE)
+                                    tab = 2
+                                },
+                                onOpenKeyboard = {
+                                    vm.setFullScreen(FullScreenMode.NONE)
+                                    touchpadSubMode = 1
+                                    tab = 1
+                                },
+                                onScanPcQr = {
+                                    vm.setFullScreen(FullScreenMode.NONE)
+                                    showQrScanner = true
+                                }
+                            )
                             vm.fullScreenMode == FullScreenMode.KEYBOARD -> FullScreenKeyboardJoystick(vm)
                             vm.fullScreenMode == FullScreenMode.KEYBOARD_TOUCHPAD -> FullScreenKeyboardTouchpad(vm)
                             vm.fullScreenMode == FullScreenMode.TOUCHPAD -> FullScreenTouchpad(vm)
@@ -272,15 +365,14 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                                     vm = vm,
                                     onOpenDevices = { activeOverlay = "devices" },
                                     onOpenSettings = { activeOverlay = "settings" },
-                                    onOpenTools = { tab = 1 },
+                                    onOpenTools = { tab = 2 },
                                     onOpenKeyboard = {
                                         touchpadSubMode = 1
-                                        tab = 2
+                                        tab = 1
                                     },
                                     onScanPcQr = { showQrScanner = true }
                                 )
-                                1 -> PcToolsTab(vm)
-                                2 -> Column(modifier = Modifier.fillMaxSize()) {
+                                1 -> Column(modifier = Modifier.fillMaxSize()) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -306,6 +398,7 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                                         if (touchpadSubMode == 0) TouchpadTab(vm) else KeyboardTab(vm)
                                     }
                                 }
+                                2 -> PcToolsTab(vm)
                                 else -> AppsTab(
                                     vm = vm,
                                     onOpenSettings = { activeOverlay = "settings" },
@@ -313,10 +406,43 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                                 )
                             }
                         }
+
+                        // Floating notice remains visible even in full-screen Remote / full-screen modes.
+                        if (isFullScreen && vm.notice.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .padding(top = 64.dp)
+                            ) {
+                                NoticeBanner(notice = vm.notice)
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NoticeBanner(notice: String, modifier: Modifier = Modifier) {
+    val noticeShape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .background(PanelElevated, noticeShape)
+            .border(1.dp, Warn, noticeShape)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = notice,
+            color = Warn,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium
+        )
     }
 }
 
@@ -489,20 +615,32 @@ fun StatusBar(
     onCycleTheme: () -> Unit = {},
     onOpenSettings: () -> Unit = {}
 ) {
-    val dot = when {
-        vm.connected -> Good
-        vm.status.startsWith("Failed") ||
-            vm.status.startsWith("TV denied") ||
-            vm.status.startsWith("No IR") ||
-            vm.status == "IR mode required" -> Danger
-        else -> Warn
-    }
+    val palette = LocalTvPalette.current
     val deviceChipTitle = when (vm.connectionMode) {
         ConnectionMode.WIFI -> "${vm.brand.label} · Wi-Fi"
         ConnectionMode.WIFI_INPUT -> "${vm.wifiInputTarget.label} · ${vm.wifiInputTransport.label}"
         ConnectionMode.BLUETOOTH -> "Bluetooth HID"
         ConnectionMode.IR -> vm.selectedCustomIrRemote?.name ?: "${vm.irProfile.brand} · IR"
     }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.98f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "statusPillScale"
+    )
+    val pillShape = RoundedCornerShape(50)
+    val pressBlend = if (palette.isDark) Color.White else palette.textMain
+    val fillColor = if (pressed) lerp(palette.panel, pressBlend, 0.08f) else palette.panel
+    val isConnectingOrScanning = vm.scanning ||
+        vm.scanningWifiInputPeers ||
+        isActiveConnectionStatus(vm.status, vm.connected)
+    val statusText = when {
+        isActiveConnectionStatus(vm.status, vm.connected) -> vm.status
+        vm.scanning || vm.scanningWifiInputPeers -> "Scanning..."
+        else -> vm.status
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -510,13 +648,50 @@ fun StatusBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        GlassPillSelector(
-            title = deviceChipTitle,
-            subtitle = vm.status,
-            statusColor = dot,
-            modifier = Modifier.weight(1f),
-            onClick = onSwitchDevice
-        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(pillShape)
+                .background(fillColor, pillShape)
+                .border(1.dp, if (pressed) palette.accent else palette.borderSubtle, pillShape)
+                .semantics {
+                    contentDescription = "Active device: $deviceChipTitle, $statusText. Tap to switch"
+                }
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onSwitchDevice
+                )
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = deviceChipTitle,
+                    color = TextMain,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                DeckoraConnectingBadge(
+                    status = statusText,
+                    connected = vm.connected,
+                    isActive = isConnectingOrScanning
+                )
+            }
+            GlassIconChevronRight(tint = TextDim, modifier = Modifier.size(14.dp))
+        }
         GlassCircleButton(
             onClick = onCycleTheme,
             size = 48.dp,
@@ -555,14 +730,6 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 drawLine(tint, Offset(w * 0.50f, h * 0.40f), Offset(w * 0.50f, h * 0.68f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
             }
             1 -> {
-                // Tools (webcam / hub lens)
-                val c = Offset(w * 0.50f, h * 0.42f)
-                drawCircle(color = tint, radius = w * 0.30f, center = c, style = stroke)
-                drawCircle(color = tint, radius = w * 0.12f, center = c)
-                drawLine(tint, Offset(w * 0.50f, h * 0.72f), Offset(w * 0.50f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.28f, h * 0.86f), Offset(w * 0.72f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
-            }
-            2 -> {
                 // Touchpad
                 drawRoundRect(
                     color = tint,
@@ -584,6 +751,14 @@ private fun NavTabIcon(index: Int, tint: Color) {
                     close()
                 }
                 drawPath(path = cursor, color = tint)
+            }
+            2 -> {
+                // Tools (webcam / hub lens)
+                val c = Offset(w * 0.50f, h * 0.42f)
+                drawCircle(color = tint, radius = w * 0.30f, center = c, style = stroke)
+                drawCircle(color = tint, radius = w * 0.12f, center = c)
+                drawLine(tint, Offset(w * 0.50f, h * 0.72f), Offset(w * 0.50f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.28f, h * 0.86f), Offset(w * 0.72f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
             }
             3 -> {
                 // Apps (2x2 rounded grid)

@@ -12,6 +12,7 @@ class FullScreenKeyboardModeTest {
         assertEquals(
             listOf(
                 FullScreenMode.NONE,
+                FullScreenMode.REMOTE,
                 FullScreenMode.KEYBOARD,
                 FullScreenMode.KEYBOARD_TOUCHPAD,
                 FullScreenMode.TOUCHPAD
@@ -20,12 +21,14 @@ class FullScreenKeyboardModeTest {
         )
 
         assertFalse(isLandscapeFullScreenMode(FullScreenMode.NONE))
+        assertFalse(isLandscapeFullScreenMode(FullScreenMode.REMOTE))
         assertTrue(isLandscapeFullScreenMode(FullScreenMode.KEYBOARD))
         assertTrue(isLandscapeFullScreenMode(FullScreenMode.KEYBOARD_TOUCHPAD))
         assertFalse(isLandscapeFullScreenMode(FullScreenMode.TOUCHPAD))
 
         // 180-degree rotation applies when either forceRotate180 or rotateUi180 is active in landscape modes
         assertFalse(isLandscapeRotation180Active(FullScreenMode.NONE, forceRotate180 = true, rotateUi180 = true))
+        assertFalse(isLandscapeRotation180Active(FullScreenMode.REMOTE, forceRotate180 = true, rotateUi180 = true))
         assertFalse(isLandscapeRotation180Active(FullScreenMode.TOUCHPAD, forceRotate180 = true, rotateUi180 = false))
         assertFalse(isLandscapeRotation180Active(FullScreenMode.KEYBOARD, forceRotate180 = false, rotateUi180 = false))
         assertTrue(isLandscapeRotation180Active(FullScreenMode.KEYBOARD, forceRotate180 = true, rotateUi180 = false))

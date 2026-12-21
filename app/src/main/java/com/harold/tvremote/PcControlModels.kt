@@ -10,9 +10,201 @@ import kotlin.math.abs
 
 enum class FullScreenMode {
     NONE,
+    REMOTE,
     KEYBOARD,
     KEYBOARD_TOUCHPAD,
     TOUCHPAD
+}
+
+enum class RemoteApplianceOption(
+    val title: String,
+    val hint: String,
+    val iconKind: DeviceIconKind,
+    val irCategory: ApplianceCategory? = null,
+    val connectionMode: ConnectionMode = ConnectionMode.IR,
+    val inputTarget: WifiInputTarget? = null
+) {
+    SMART_TV(
+        title = "Smart TV",
+        hint = "Wi-Fi & IR TVs",
+        iconKind = DeviceIconKind.TV,
+        irCategory = ApplianceCategory.TV,
+        connectionMode = ConnectionMode.WIFI
+    ),
+    AIR_CONDITIONER(
+        title = "Air Conditioner",
+        hint = "Temp, Mode, Fan & Swing",
+        iconKind = DeviceIconKind.AIR_CONDITIONER,
+        irCategory = ApplianceCategory.AIR_CONDITIONER,
+        connectionMode = ConnectionMode.IR
+    ),
+    AUDIO(
+        title = "Audio / Soundbar",
+        hint = "Vol, Source & Playback",
+        iconKind = DeviceIconKind.AUDIO,
+        irCategory = ApplianceCategory.AUDIO,
+        connectionMode = ConnectionMode.IR
+    ),
+    SET_TOP_BOX(
+        title = "Set-Top Box",
+        hint = "Channels, Guide & D-Pad",
+        iconKind = DeviceIconKind.SET_TOP_BOX,
+        irCategory = ApplianceCategory.SET_TOP_BOX,
+        connectionMode = ConnectionMode.IR
+    ),
+    FAN(
+        title = "Electric Fan",
+        hint = "Speed, Oscillate & Timer",
+        iconKind = DeviceIconKind.FAN,
+        irCategory = ApplianceCategory.FAN,
+        connectionMode = ConnectionMode.IR
+    ),
+    PROJECTOR(
+        title = "Projector",
+        hint = "Source, Menu & Keystone",
+        iconKind = DeviceIconKind.PROJECTOR,
+        irCategory = ApplianceCategory.PROJECTOR,
+        connectionMode = ConnectionMode.IR
+    ),
+    STREAMING(
+        title = "Streaming Box",
+        hint = "Home, D-Pad & Media",
+        iconKind = DeviceIconKind.STREAMING,
+        irCategory = ApplianceCategory.STREAMING,
+        connectionMode = ConnectionMode.IR
+    ),
+    DVD_BLURAY(
+        title = "DVD / Blu-Ray",
+        hint = "Eject, Disc & Transport",
+        iconKind = DeviceIconKind.DVD_BLURAY,
+        irCategory = ApplianceCategory.DVD_BLURAY,
+        connectionMode = ConnectionMode.IR
+    ),
+    LED_LIGHTING(
+        title = "LED / Lighting",
+        hint = "Brightness, Mode & Color",
+        iconKind = DeviceIconKind.LED_LIGHTING,
+        irCategory = ApplianceCategory.LED_LIGHTING,
+        connectionMode = ConnectionMode.IR
+    ),
+    PC_LAPTOP(
+        title = "PC / Laptop",
+        hint = "Wi-Fi Input or Bluetooth HID",
+        iconKind = DeviceIconKind.PC_LAPTOP,
+        irCategory = null,
+        connectionMode = ConnectionMode.WIFI_INPUT,
+        inputTarget = WifiInputTarget.PC
+    ),
+    ANDROID_DEVICE(
+        title = "Android Phone / TV",
+        hint = "Wi-Fi / P2P Input",
+        iconKind = DeviceIconKind.PHONE,
+        irCategory = null,
+        connectionMode = ConnectionMode.WIFI_INPUT,
+        inputTarget = WifiInputTarget.ANDROID
+    );
+
+    companion object {
+        fun fromIrCategory(category: ApplianceCategory): RemoteApplianceOption = when (category) {
+            ApplianceCategory.TV -> SMART_TV
+            ApplianceCategory.AIR_CONDITIONER -> AIR_CONDITIONER
+            ApplianceCategory.FAN -> FAN
+            ApplianceCategory.AUDIO -> AUDIO
+            ApplianceCategory.SET_TOP_BOX -> SET_TOP_BOX
+            ApplianceCategory.PROJECTOR -> PROJECTOR
+            ApplianceCategory.STREAMING -> STREAMING
+            ApplianceCategory.DVD_BLURAY -> DVD_BLURAY
+            ApplianceCategory.LED_LIGHTING -> LED_LIGHTING
+        }
+    }
+}
+
+data class ApplianceSelectionPlan(
+    val option: RemoteApplianceOption,
+    val connectionMode: ConnectionMode,
+    val irCategory: ApplianceCategory?,
+    val inputTarget: WifiInputTarget?,
+    val resolvedProfileId: String?,
+    val shouldClearIncompatibleCustomRemote: Boolean
+)
+
+/** Pure-JVM resolver mapping [RemoteApplianceOption] to connection mode, IR category, profile, and input target. */
+object RemoteApplianceSelector {
+    fun resolveSelection(
+        option: RemoteApplianceOption,
+        storedProfileIdForCategory: String? = null,
+        currentCustomRemote: CustomIrRemote? = null,
+        availableProfiles: List<IrProfile> = emptyList(),
+        preferIrForTv: Boolean = false
+    ): ApplianceSelectionPlan {
+        val targetMode = when {
+            option == RemoteApplianceOption.SMART_TV && preferIrForTv -> ConnectionMode.IR
+            else -> option.connectionMode
+        }
+        val irCat = option.irCategory
+        val customCat = currentCustomRemote?.let { SavedDevice.inferApplianceCategory(it.applianceType) }
+        val clearCustom = targetMode == ConnectionMode.IR &&
+            irCat != null &&
+            currentCustomRemote != null &&
+            customCat != irCat
+
+        val resolvedProfileId = if (targetMode == ConnectionMode.IR && irCat != null) {
+            val matching = availableProfiles.filter { it.category == irCat }
+            when {
+                !storedProfileIdForCategory.isNullOrBlank() &&
+                    (matching.isEmpty() || matching.any { it.id == storedProfileIdForCategory }) ->
+                    storedProfileIdForCategory
+                matching.isNotEmpty() -> matching.first().id
+                else -> null
+            }
+        } else {
+            null
+        }
+
+        return ApplianceSelectionPlan(
+            option = option,
+            connectionMode = targetMode,
+            irCategory = irCat,
+            inputTarget = option.inputTarget,
+            resolvedProfileId = resolvedProfileId,
+            shouldClearIncompatibleCustomRemote = clearCustom
+        )
+    }
+}
+
+enum class DeckoraTool(
+    val id: String,
+    val title: String,
+    val subtitle: String
+) {
+    CLIPBOARD_SYNC("clipboard_sync", "Copy & Paste", "Text & screenshot sync"),
+    FILE_TRANSFER("file_transfer", "Fast File Send", "LAN, Hotspot, P2P & BT"),
+    MEDIA_HTPC("media_htpc", "Media & HTPC", "Now Playing, volume & couch D-pad"),
+    PRESENTER("presenter", "Presenter", "Slide clicker, timer & spotlight"),
+    APPS_POWER("apps_power", "Apps & Power", "PC launcher, shortcuts & power"),
+    WEBCAM_HUB("webcam_hub", "Webcam & QR", "Camera2 MJPEG & PC quick pair"),
+    AUDIO_BRIDGE("audio_bridge", "Audio Bridge", "Phone-to-phone & PC speaker"),
+    INPUT_RECEIVER("input_receiver", "Input & Phones", "Android receiver & phone viewer");
+
+    fun toSubTab(): PcToolsSubTab = when (this) {
+        MEDIA_HTPC -> PcToolsSubTab.MEDIA_HTPC
+        PRESENTER -> PcToolsSubTab.PRESENTER
+        APPS_POWER -> PcToolsSubTab.APPS_POWER
+        CLIPBOARD_SYNC,
+        FILE_TRANSFER,
+        WEBCAM_HUB,
+        AUDIO_BRIDGE,
+        INPUT_RECEIVER -> PcToolsSubTab.HUB_QR
+    }
+
+    companion object {
+        fun fromSubTab(subTab: PcToolsSubTab): DeckoraTool = when (subTab) {
+            PcToolsSubTab.HUB_QR -> WEBCAM_HUB
+            PcToolsSubTab.MEDIA_HTPC -> MEDIA_HTPC
+            PcToolsSubTab.PRESENTER -> PRESENTER
+            PcToolsSubTab.APPS_POWER -> APPS_POWER
+        }
+    }
 }
 
 enum class BtScanStep {

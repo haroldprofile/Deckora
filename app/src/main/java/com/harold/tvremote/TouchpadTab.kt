@@ -25,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -68,7 +67,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                     label = "← Exit",
                     modifier = Modifier.width(84.dp),
                     base = Danger,
-                    faceHeight = 40.dp,
+                    faceHeight = 48.dp,
                     fontSize = 12.sp
                 ) { vm.setFullScreen(FullScreenMode.NONE) }
             }
@@ -76,14 +75,14 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                 if (pcInput) "PC Mouse" else "Cursor",
                 Modifier.weight(1f),
                 base = if (cursorMode) Accent else KeyBase,
-                faceHeight = 40.dp,
+                faceHeight = 48.dp,
                 fontSize = 13.sp
             ) { cursorMode = true }
             Key3D(
                 "Swipe keys",
                 Modifier.weight(1f),
                 base = if (cursorMode) KeyBase else Accent,
-                faceHeight = 40.dp,
+                faceHeight = 48.dp,
                 fontSize = 13.sp
             ) { cursorMode = false }
             if (pcInput) {
@@ -91,7 +90,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                     if (showTuning) "DPI ▲" else "DPI ▼",
                     Modifier.width(72.dp),
                     base = if (showTuning || vm.dragLock) Accent else KeyBase,
-                    faceHeight = 40.dp,
+                    faceHeight = 48.dp,
                     fontSize = 12.sp
                 ) { showTuning = !showTuning }
             }
@@ -100,7 +99,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                     label = "Full",
                     modifier = Modifier.width(64.dp),
                     base = Accent,
-                    faceHeight = 40.dp,
+                    faceHeight = 48.dp,
                     fontSize = 12.sp
                 ) { vm.setFullScreen(FullScreenMode.TOUCHPAD) }
             }
@@ -264,7 +263,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                 Key3D(
                     "Left click",
                     Modifier.weight(1.2f),
-                    faceHeight = if (fullScreen) 40.dp else 44.dp,
+                    faceHeight = 48.dp,
                     fontSize = 13.sp
                 ) {
                     if (pcInput) vm.mouseClick(HidKeyMap.MOUSE_LEFT) else vm.key(RemoteKey.OK)
@@ -272,7 +271,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                 Key3D(
                     "Middle",
                     Modifier.weight(0.85f),
-                    faceHeight = if (fullScreen) 40.dp else 44.dp,
+                    faceHeight = 48.dp,
                     fontSize = 13.sp
                 ) {
                     if (pcInput) vm.mouseClick(HidKeyMap.MOUSE_MIDDLE) else vm.key(RemoteKey.MENU)
@@ -280,7 +279,7 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                 Key3D(
                     "Right click",
                     Modifier.weight(1.2f),
-                    faceHeight = if (fullScreen) 40.dp else 44.dp,
+                    faceHeight = 48.dp,
                     fontSize = 13.sp
                 ) {
                     if (pcInput) vm.mouseClick(HidKeyMap.MOUSE_RIGHT) else vm.key(RemoteKey.BACK)
@@ -291,20 +290,20 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
         // ----- Always-visible Volume & Scroll bar -----
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (cursorMode && pcInput) {
-                Key3D("Scr ▲", Modifier.weight(0.85f), faceHeight = 40.dp, fontSize = 12.sp) {
+                Key3D("Scr ▲", Modifier.weight(0.85f), faceHeight = 48.dp, fontSize = 12.sp) {
                     vm.mouseScroll(2)
                 }
-                Key3D("Scr ▼", Modifier.weight(0.85f), faceHeight = 40.dp, fontSize = 12.sp) {
+                Key3D("Scr ▼", Modifier.weight(0.85f), faceHeight = 48.dp, fontSize = 12.sp) {
                     vm.mouseScroll(-2)
                 }
             }
-            Key3D("Vol −", Modifier.weight(1f), faceHeight = 40.dp, fontSize = 13.sp) {
+            Key3D("Vol −", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 13.sp) {
                 vm.key(RemoteKey.VOL_DOWN)
             }
-            Key3D("Mute", Modifier.weight(0.9f), faceHeight = 40.dp, fontSize = 13.sp) {
+            Key3D("Mute", Modifier.weight(0.9f), faceHeight = 48.dp, fontSize = 13.sp) {
                 vm.key(RemoteKey.MUTE)
             }
-            Key3D("Vol +", Modifier.weight(1f), faceHeight = 40.dp, fontSize = 13.sp) {
+            Key3D("Vol +", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 13.sp) {
                 vm.key(RemoteKey.VOL_UP)
             }
         }

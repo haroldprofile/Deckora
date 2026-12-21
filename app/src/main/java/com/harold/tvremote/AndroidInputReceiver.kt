@@ -103,8 +103,23 @@ class AndroidInputReceiver(
     private val pinProvider: () -> String = { "" },
     private val sinkProvider: () -> InputEventSink?,
     private val onNotice: (String) -> Unit = {},
-    private val onError: (String) -> Unit = {}
+    private val onError: (String) -> Unit = {},
+    private val capabilitiesProvider: () -> List<String> = { DEFAULT_CAPABILITIES },
+    private val onClipboardSet: ((WifiInputMessage.ClipboardSet) -> WifiInputMessage.CommandResultMsg)? = null,
+    private val onClipboardGet: ((WifiInputMessage.ClipboardGet) -> WifiInputMessage.ClipboardData)? = null,
+    private val onScreenshotGet: ((WifiInputMessage.ScreenshotGet) -> WifiInputMessage.ClipboardData)? = null,
+    private val onFileOffer: ((WifiInputMessage.FileOffer) -> WifiInputMessage.FileAccept)? = null,
+    private val onFileChunk: ((WifiInputMessage.FileChunk) -> Unit)? = null,
+    private val onFileComplete: ((WifiInputMessage.FileComplete) -> WifiInputMessage.FileComplete?)? = null,
+    private val onTransferAborted: ((String) -> Unit)? = null
 ) {
+    companion object {
+        val DEFAULT_CAPABILITIES: List<String> = listOf(
+            WifiInputConfig.CAP_CLIPBOARD_TEXT,
+            WifiInputConfig.CAP_CLIPBOARD_IMAGE,
+            WifiInputConfig.CAP_FILE_TRANSFER
+        )
+    }
     private val running = AtomicBoolean(false)
 
     @Volatile
@@ -148,6 +163,7 @@ class AndroidInputReceiver(
     }
 
     private fun handleClient(client: Socket) {
+        val activeTransferIds = linkedSetOf<String>()
         try {
             client.soTimeout = 15_000
             val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.UTF_8))
@@ -193,7 +209,8 @@ class AndroidInputReceiver(
                         ok = true,
                         name = deviceNameProvider(),
                         platform = "android",
-                        error = ""
+                        error = "",
+                        capabilities = capabilitiesProvider()
                     )
                 )
             )
@@ -212,6 +229,9 @@ class AndroidInputReceiver(
                     writer.flush()
                     continue
                 }
+                if (handleExtendedMessage(msg, writer, activeTransferIds)) {
+                    continue
+                }
                 val sink = sinkProvider()
                 if (sink == null) {
                     if (!warnedAccessibility) {
@@ -225,8 +245,81 @@ class AndroidInputReceiver(
             }
         } catch (_: Exception) {
         } finally {
+            activeTransferIds.forEach { tid ->
+                try { onTransferAborted?.invoke(tid) } catch (_: Exception) {}
+            }
+            activeTransferIds.clear()
             clientSockets.remove(client)
             try { client.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun handleExtendedMessage(
+        msg: WifiInputMessage,
+        writer: BufferedWriter,
+        activeTransferIds: MutableSet<String>
+    ): Boolean {
+        when (msg) {
+            is WifiInputMessage.ClipboardSet -> {
+                val result = onClipboardSet?.invoke(msg) ?: WifiInputMessage.CommandResultMsg(
+                    ok = false,
+                    action = "clipboard_set",
+                    message = "Clipboard receiver not configured on this device."
+                )
+                writer.write(WifiInputProtocol.encodeLine(result))
+                writer.flush()
+                return true
+            }
+            is WifiInputMessage.ClipboardGet -> {
+                val data = onClipboardGet?.invoke(msg) ?: WifiInputMessage.ClipboardData(
+                    ok = false,
+                    error = AndroidClipboardBridge.BACKGROUND_CLIPBOARD_ERROR
+                )
+                writer.write(WifiInputProtocol.encodeLine(data))
+                writer.flush()
+                return true
+            }
+            is WifiInputMessage.ScreenshotGet -> {
+                val data = onScreenshotGet?.invoke(msg) ?: WifiInputMessage.ClipboardData(
+                    ok = false,
+                    error = "No screenshot available on target phone yet."
+                )
+                writer.write(WifiInputProtocol.encodeLine(data))
+                writer.flush()
+                return true
+            }
+            is WifiInputMessage.FileOffer -> {
+                val sanitized = msg.copy(fileName = WifiInputProtocol.sanitizeFileName(msg.fileName))
+                val accept = onFileOffer?.invoke(sanitized) ?: WifiInputMessage.FileAccept(
+                    transferId = sanitized.transferId,
+                    accepted = false,
+                    streamPort = 0,
+                    reason = "File transfer receiver is not enabled on target device."
+                )
+                if (accept.accepted) {
+                    activeTransferIds.add(sanitized.transferId)
+                }
+                writer.write(WifiInputProtocol.encodeLine(accept))
+                writer.flush()
+                return true
+            }
+            is WifiInputMessage.FileChunk -> {
+                onFileChunk?.invoke(msg)
+                return true
+            }
+            is WifiInputMessage.FileComplete -> {
+                activeTransferIds.remove(msg.transferId)
+                val ack = onFileComplete?.invoke(msg) ?: WifiInputMessage.FileComplete(
+                    transferId = msg.transferId,
+                    ok = msg.ok,
+                    sha256 = msg.sha256,
+                    error = msg.error
+                )
+                writer.write(WifiInputProtocol.encodeLine(ack))
+                writer.flush()
+                return true
+            }
+            else -> return false
         }
     }
 

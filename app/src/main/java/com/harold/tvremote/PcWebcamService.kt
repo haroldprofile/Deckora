@@ -47,6 +47,10 @@ import androidx.core.content.IntentCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -64,6 +68,16 @@ object PcToolsState {
         internal set
     var inputReceiverPin by mutableStateOf("")
     var inputReceiverPort by mutableStateOf(WifiInputConfig.DEFAULT_PORT)
+        internal set
+    var webHubRunning by mutableStateOf(false)
+        internal set
+    var fileReceiverRunning by mutableStateOf(false)
+        internal set
+    var fileReceiverPort by mutableStateOf(FileTransferProtocol.DEFAULT_PORT)
+        internal set
+    var lastReceivedFileName by mutableStateOf("")
+        internal set
+    var lastTransferProgress by mutableStateOf<TransferProgress?>(null)
         internal set
     var frontCamera by mutableStateOf(false)
     var hd720p by mutableStateOf(true)
@@ -139,6 +153,12 @@ object PcToolsState {
 
     fun videoStreamUrl(port: Int = MjpegHttpServer.DEFAULT_PORT): String =
         "${webcamUrl(port)}/video"
+
+    fun clipboardUrl(port: Int = MjpegHttpServer.DEFAULT_PORT): String =
+        "${webcamUrl(port)}/clipboard"
+
+    fun filesUrl(port: Int = MjpegHttpServer.DEFAULT_PORT): String =
+        "${webcamUrl(port)}/files"
 
     fun selectedCameraInfo(): WebcamCameraInfo? =
         availableCameras.firstOrNull { it.cameraId == webcamCameraId }
@@ -228,6 +248,10 @@ class PcWebcamService : Service() {
         const val ACTION_STOP_SPEAKER = "com.harold.tvremote.STOP_SPEAKER"
         const val ACTION_START_INPUT_RECEIVER = "com.harold.tvremote.START_INPUT_RECEIVER"
         const val ACTION_STOP_INPUT_RECEIVER = "com.harold.tvremote.STOP_INPUT_RECEIVER"
+        const val ACTION_START_WEB_HUB = "com.harold.tvremote.START_WEB_HUB"
+        const val ACTION_STOP_WEB_HUB = "com.harold.tvremote.STOP_WEB_HUB"
+        const val ACTION_START_FILE_RECEIVER = "com.harold.tvremote.START_FILE_RECEIVER"
+        const val ACTION_STOP_FILE_RECEIVER = "com.harold.tvremote.STOP_FILE_RECEIVER"
         const val ACTION_START_PLAYBACK_AUDIO = "com.harold.tvremote.START_PLAYBACK_AUDIO"
         const val ACTION_START_MIC_AUDIO = "com.harold.tvremote.START_MIC_AUDIO"
         const val ACTION_STOP_AUDIO_SENDER = "com.harold.tvremote.STOP_AUDIO_SENDER"
@@ -250,6 +274,8 @@ class PcWebcamService : Service() {
             val isStart = action == ACTION_START_WEBCAM ||
                 action == ACTION_START_SPEAKER ||
                 action == ACTION_START_INPUT_RECEIVER ||
+                action == ACTION_START_WEB_HUB ||
+                action == ACTION_START_FILE_RECEIVER ||
                 action == ACTION_START_PLAYBACK_AUDIO ||
                 action == ACTION_START_MIC_AUDIO ||
                 action == ACTION_START_BT_SPEAKER
@@ -258,6 +284,22 @@ class PcWebcamService : Service() {
             } else {
                 context.startService(intent)
             }
+        }
+
+        fun startWebHub(context: Context) {
+            sendAction(context, ACTION_START_WEB_HUB)
+        }
+
+        fun stopWebHub(context: Context) {
+            sendAction(context, ACTION_STOP_WEB_HUB)
+        }
+
+        fun startFileReceiver(context: Context) {
+            sendAction(context, ACTION_START_FILE_RECEIVER)
+        }
+
+        fun stopFileReceiver(context: Context) {
+            sendAction(context, ACTION_STOP_FILE_RECEIVER)
         }
 
         fun startInputReceiver(context: Context, pin: String = "") {
@@ -619,9 +661,19 @@ class PcWebcamService : Service() {
     private val audioSenderGen = AtomicLong(0L)
     private val btSpeakerGen = AtomicLong(0L)
     private var inputReceiver: AndroidInputReceiver? = null
+    private var fileTransferServer: FileTransferServer? = null
     private var discoveryResponder: PcDiscoveryResponder? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingNdjsonFiles = ConcurrentHashMap<String, PendingNdjsonFile>()
+
+    private data class PendingNdjsonFile(
+        val fileName: String,
+        val mimeType: String,
+        val expectedSha256: String,
+        val tempFile: File,
+        val stream: FileOutputStream
+    )
 
     @Volatile
     private var lastFrameMs = 0L
@@ -640,6 +692,8 @@ class PcWebcamService : Service() {
             ACTION_START_WEBCAM,
             ACTION_START_SPEAKER,
             ACTION_START_INPUT_RECEIVER,
+            ACTION_START_WEB_HUB,
+            ACTION_START_FILE_RECEIVER,
             ACTION_START_PLAYBACK_AUDIO,
             ACTION_START_MIC_AUDIO,
             ACTION_START_BT_SPEAKER -> true
@@ -665,6 +719,10 @@ class PcWebcamService : Service() {
                 startInputReceiverInternal()
             }
             ACTION_STOP_INPUT_RECEIVER -> stopInputReceiverInternal()
+            ACTION_START_WEB_HUB -> startWebHubInternal()
+            ACTION_STOP_WEB_HUB -> stopWebHubInternal()
+            ACTION_START_FILE_RECEIVER -> startFileReceiverInternal()
+            ACTION_STOP_FILE_RECEIVER -> stopFileReceiverInternal()
             ACTION_START_PLAYBACK_AUDIO -> handleStartPlaybackAudio(intent)
             ACTION_START_MIC_AUDIO -> handleStartMicAudio(intent)
             ACTION_UPDATE_AUDIO_TARGET -> {
@@ -685,6 +743,8 @@ class PcWebcamService : Service() {
                 stopBtSpeakerInternal()
                 stopAudioSenderInternal()
                 stopInputReceiverInternal()
+                stopFileReceiverInternal()
+                stopWebHubInternal()
             }
         }
         if (!hasAnyActiveService()) {
@@ -706,6 +766,8 @@ class PcWebcamService : Service() {
         stopBtSpeakerInternal()
         stopAudioSenderInternal()
         stopInputReceiverInternal()
+        stopFileReceiverInternal()
+        stopWebHubInternal()
         stopDiscovery()
         releaseWakeLock()
         isForeground = false
@@ -716,6 +778,8 @@ class PcWebcamService : Service() {
         PcToolsState.webcamRunning ||
             PcToolsState.speakerRunning ||
             PcToolsState.inputReceiverRunning ||
+            PcToolsState.webHubRunning ||
+            PcToolsState.fileReceiverRunning ||
             PcToolsState.audioSenderRunning ||
             PcToolsState.btSpeakerRunning ||
             btAudioConnecting
@@ -965,6 +1029,8 @@ class PcWebcamService : Service() {
                 t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             }
             if (PcToolsState.inputReceiverRunning ||
+                PcToolsState.webHubRunning ||
+                PcToolsState.fileReceiverRunning ||
                 ((PcToolsState.audioSenderRunning || btAudioConnecting) && PcToolsState.audioTransport == AudioTransport.BLUETOOTH) ||
                 PcToolsState.btSpeakerRunning
             ) {
@@ -1026,7 +1092,11 @@ class PcWebcamService : Service() {
             onCompanionZipBytes = { PcCompanionBundle.getOrBuildZipFromContext(this) },
             onCommandParams = { action, params -> handleHubCommand(action, params) },
             accessController = PcToolsState.hubAccess,
-            audioStreamer = streamer
+            audioStreamer = streamer,
+            clipboardStore = WebHubClipboardStore,
+            fileRegistry = WebHubFileRegistry,
+            uploadDirProvider = { File(cacheDir, "shared/uploads").apply { mkdirs() } },
+            apkFileProvider = { File(applicationInfo.sourceDir).takeIf { it.isFile && it.canRead() } }
         )
         if (!server.start()) return false
         mjpegServer = server
@@ -1034,11 +1104,87 @@ class PcWebcamService : Service() {
     }
 
     private fun stopHttpHubIfUnused() {
-        if (!PcToolsState.webcamRunning && !PcToolsState.speakerRunning) {
+        if (!PcToolsState.webcamRunning && !PcToolsState.speakerRunning && !PcToolsState.webHubRunning) {
             mjpegServer?.stop()
             mjpegServer = null
             PcToolsState.viewerCount = 0
         }
+    }
+
+    private fun startWebHubInternal() {
+        if (PcToolsState.webHubRunning && mjpegServer?.isRunning == true) {
+            promoteForeground()
+            return
+        }
+        acquireWakeLock()
+        if (ensureHttpHubRunning()) {
+            PcToolsState.webHubRunning = true
+            PcToolsState.statusMessage = "Web Hub active on ${PcToolsState.webcamUrl()}"
+            promoteForeground()
+        }
+    }
+
+    private fun stopWebHubInternal() {
+        PcToolsState.webHubRunning = false
+        stopHttpHubIfUnused()
+    }
+
+    private fun startFileReceiverInternal() {
+        if (PcToolsState.fileReceiverRunning && fileTransferServer?.isRunning == true) {
+            promoteForeground()
+            return
+        }
+        acquireWakeLock()
+        val destDir = File(cacheDir, "shared/received").apply { mkdirs() }
+        val srv = FileTransferServer(
+            port = FileTransferProtocol.DEFAULT_PORT,
+            destDir = destDir,
+            context = this,
+            onFileReceived = { result ->
+                mainHandler.post {
+                    if (result.ok && result.savedFile != null) {
+                        WebHubFileRegistry.stageFile(
+                            file = result.savedFile,
+                            baseDir = destDir,
+                            fileName = result.fileName,
+                            sha256 = result.sha256,
+                            isReceived = true
+                        )
+                        PcToolsState.lastReceivedFileName = result.fileName
+                        PcToolsState.statusMessage = "Received ${result.fileName} (${result.bytesTransferred / 1024} KB)"
+                    } else if (!result.ok && result.error.isNotBlank()) {
+                        PcToolsState.statusMessage = "File receive failed: ${result.error}"
+                    }
+                }
+            },
+            onProgress = { name, done, total ->
+                val frac = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 1f
+                PcToolsState.lastTransferProgress = TransferProgress(
+                    transferId = "rx",
+                    fileName = name,
+                    transportLabel = "Incoming",
+                    bytesTransferred = done,
+                    totalBytes = total,
+                    speedBytesPerSec = 0L,
+                    fraction = frac,
+                    completed = done >= total
+                )
+            },
+            onError = { err -> mainHandler.post { PcToolsState.statusMessage = err } }
+        )
+        if (srv.start()) {
+            fileTransferServer = srv
+            PcToolsState.fileReceiverPort = srv.actualPort
+            PcToolsState.fileReceiverRunning = true
+            PcToolsState.statusMessage = "Fast File Receiver listening on TCP ${srv.actualPort} + BT"
+            promoteForeground()
+        }
+    }
+
+    private fun stopFileReceiverInternal() {
+        fileTransferServer?.stop()
+        fileTransferServer = null
+        PcToolsState.fileReceiverRunning = false
     }
 
     private fun ensureEncodeExecutor(): ExecutorService {
@@ -1547,13 +1693,159 @@ class PcWebcamService : Service() {
             return
         }
         acquireWakeLock()
+        val rxDir = File(cacheDir, "shared/received").apply { mkdirs() }
         val rx = AndroidInputReceiver(
             port = WifiInputConfig.DEFAULT_PORT,
             deviceNameProvider = { Build.MODEL ?: "Android Phone" },
             pinProvider = { PcToolsState.inputReceiverPin },
             sinkProvider = { RemoteInputAccessibilityService.instance },
             onNotice = { PcToolsState.statusMessage = it },
-            onError = { PcToolsState.statusMessage = it }
+            onError = { PcToolsState.statusMessage = it },
+            onClipboardSet = { msg ->
+                if (msg.mime.startsWith("image/") && msg.imageBase64.isNotEmpty()) {
+                    val bytes = ClipboardImageCodec.decodeBase64(msg.imageBase64)
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        WebHubClipboardStore.setImage(bytes, msg.mime, "Peer")
+                        AndroidClipboardBridge.writeImageBytes(this, bytes, msg.mime)
+                        PcToolsState.statusMessage = "Received screenshot from peer"
+                        WifiInputMessage.CommandResultMsg(true, "clipboard_set", "Image synced")
+                    } else {
+                        WifiInputMessage.CommandResultMsg(false, "clipboard_set", "Invalid image payload")
+                    }
+                } else {
+                    WebHubClipboardStore.setText(msg.text, "Peer")
+                    AndroidClipboardBridge.writeText(this, "Deckora", msg.text)
+                    PcToolsState.statusMessage = "Received clipboard text from peer"
+                    WifiInputMessage.CommandResultMsg(true, "clipboard_set", "Text synced")
+                }
+            },
+            onClipboardGet = { req ->
+                val kind = req.kind.lowercase()
+                if (kind == "image") {
+                    val imgBytes = AndroidClipboardBridge.readImageBytes(this)
+                        ?: WebHubClipboardStore.snapshot().takeIf { it.hasImage }?.imageBytes
+                    if (imgBytes != null && ClipboardSyncPlanner.isWithinNdjsonImageLimit(imgBytes.size)) {
+                        WifiInputMessage.ClipboardData(
+                            ok = true,
+                            mime = "image/jpeg",
+                            imageBase64 = Base64.getEncoder().encodeToString(imgBytes),
+                            source = Build.MODEL ?: "Android Phone",
+                            timestampMs = System.currentTimeMillis()
+                        )
+                    } else {
+                        WifiInputMessage.ClipboardData(
+                            ok = false,
+                            error = AndroidClipboardBridge.BACKGROUND_CLIPBOARD_ERROR
+                        )
+                    }
+                } else {
+                    val textRes = AndroidClipboardBridge.readText(this)
+                    val text = textRes.getOrNull() ?: WebHubClipboardStore.snapshot().takeIf { it.hasText }?.text
+                    if (!text.isNullOrEmpty()) {
+                        WifiInputMessage.ClipboardData(
+                            ok = true,
+                            mime = "text/plain",
+                            text = text,
+                            source = Build.MODEL ?: "Android Phone",
+                            timestampMs = System.currentTimeMillis()
+                        )
+                    } else {
+                        WifiInputMessage.ClipboardData(
+                            ok = false,
+                            error = textRes.exceptionOrNull()?.message ?: AndroidClipboardBridge.BACKGROUND_CLIPBOARD_ERROR
+                        )
+                    }
+                }
+            },
+            onScreenshotGet = {
+                val snap = WebHubClipboardStore.snapshot()
+                val imgBytes = if (snap.hasImage) snap.imageBytes else AndroidClipboardBridge.readImageBytes(this)
+                if (imgBytes != null && ClipboardSyncPlanner.isWithinNdjsonImageLimit(imgBytes.size)) {
+                    WifiInputMessage.ClipboardData(
+                        ok = true,
+                        mime = snap.mime.takeIf { it.startsWith("image/") } ?: "image/jpeg",
+                        imageBase64 = Base64.getEncoder().encodeToString(imgBytes),
+                        source = Build.MODEL ?: "Android Phone",
+                        timestampMs = System.currentTimeMillis()
+                    )
+                } else {
+                    WifiInputMessage.ClipboardData(
+                        ok = false,
+                        error = "No screenshot staged on target phone yet."
+                    )
+                }
+            },
+            onFileOffer = { offer ->
+                val cleanName = FileTransferProtocol.sanitizeFileName(offer.fileName)
+                val tmp = File(rxDir, ".ndjson_${offer.transferId}_$cleanName")
+                if (!FileTransferProtocol.isPathInsideDir(rxDir, tmp)) {
+                    WifiInputMessage.FileAccept(offer.transferId, accepted = false, streamPort = 0, reason = "Invalid filename")
+                } else {
+                    try {
+                        pendingNdjsonFiles.remove(offer.transferId)?.let { stale ->
+                            try { stale.stream.close() } catch (_: Exception) {}
+                            stale.tempFile.delete()
+                        }
+                        pendingNdjsonFiles[offer.transferId] = PendingNdjsonFile(
+                            fileName = cleanName,
+                            mimeType = offer.mimeType,
+                            expectedSha256 = offer.sha256,
+                            tempFile = tmp,
+                            stream = FileOutputStream(tmp)
+                        )
+                        WifiInputMessage.FileAccept(
+                            transferId = offer.transferId,
+                            accepted = true,
+                            streamPort = if (PcToolsState.fileReceiverRunning) PcToolsState.fileReceiverPort else FileTransferProtocol.DEFAULT_PORT
+                        )
+                    } catch (e: Exception) {
+                        WifiInputMessage.FileAccept(offer.transferId, accepted = false, streamPort = 0, reason = e.message ?: "IO error")
+                    }
+                }
+            },
+            onFileChunk = { chunk ->
+                val pending = pendingNdjsonFiles[chunk.transferId] ?: return@AndroidInputReceiver
+                try {
+                    val bytes = Base64.getDecoder().decode(chunk.dataBase64)
+                    pending.stream.write(bytes)
+                } catch (_: Exception) {
+                }
+            },
+            onFileComplete = { complete ->
+                val pending = pendingNdjsonFiles.remove(complete.transferId)
+                if (pending == null) {
+                    WifiInputMessage.FileComplete(complete.transferId, ok = false, error = "Unknown transferId")
+                } else {
+                    try {
+                        pending.stream.flush()
+                        pending.stream.close()
+                        val sha = FileTransferProtocol.sha256Hex(pending.tempFile)
+                        if (pending.expectedSha256.isNotBlank() && !sha.equals(pending.expectedSha256, ignoreCase = true)) {
+                            pending.tempFile.delete()
+                            WifiInputMessage.FileComplete(complete.transferId, ok = false, sha256 = sha, error = "SHA-256 mismatch")
+                        } else {
+                            val dest = FileTransferProtocol.uniqueDestinationFile(rxDir, pending.fileName)
+                            if (!pending.tempFile.renameTo(dest)) {
+                                pending.tempFile.copyTo(dest, overwrite = true)
+                                pending.tempFile.delete()
+                            }
+                            WebHubFileRegistry.stageFile(dest, rxDir, dest.name, pending.mimeType, sha, isReceived = true)
+                            PcToolsState.lastReceivedFileName = dest.name
+                            PcToolsState.statusMessage = "Received ${dest.name}"
+                            WifiInputMessage.FileComplete(complete.transferId, ok = true, sha256 = sha)
+                        }
+                    } catch (e: Exception) {
+                        pending.tempFile.delete()
+                        WifiInputMessage.FileComplete(complete.transferId, ok = false, error = e.message ?: "Finalize failed")
+                    }
+                }
+            },
+            onTransferAborted = { transferId ->
+                pendingNdjsonFiles.remove(transferId)?.let { pending ->
+                    try { pending.stream.close() } catch (_: Exception) {}
+                    pending.tempFile.delete()
+                }
+            }
         )
         if (rx.start()) {
             inputReceiver = rx
@@ -1571,6 +1863,11 @@ class PcWebcamService : Service() {
     private fun stopInputReceiverInternal() {
         inputReceiver?.stop()
         inputReceiver = null
+        pendingNdjsonFiles.values.forEach { pending ->
+            try { pending.stream.close() } catch (_: Exception) {}
+            pending.tempFile.delete()
+        }
+        pendingNdjsonFiles.clear()
         PcToolsState.inputReceiverRunning = false
     }
 
@@ -2029,6 +2326,8 @@ class PcWebcamService : Service() {
         )
         val parts = mutableListOf<String>()
         if (PcToolsState.webcamRunning) parts.add("Webcam ${PcToolsState.webcamUrl()}")
+        if (PcToolsState.webHubRunning && !PcToolsState.webcamRunning) parts.add("Web Hub :${MjpegHttpServer.DEFAULT_PORT}")
+        if (PcToolsState.fileReceiverRunning) parts.add("File Rx :${PcToolsState.fileReceiverPort}")
         if (PcToolsState.speakerRunning) parts.add("Speaker UDP:${WifiAudioConfig.DEFAULT_PORT}")
         if (PcToolsState.btSpeakerRunning) parts.add("BT Speaker")
         if (PcToolsState.audioSenderRunning) parts.add("Audio -> ${PcToolsState.audioTransport.label}")

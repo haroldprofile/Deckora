@@ -3,10 +3,14 @@ package com.harold.tvremote
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -46,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,20 +65,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 
 @Composable
 fun SettingsTab(vm: RemoteViewModel) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var showRotationAppsExpanded by rememberSaveable { mutableStateOf(false) }
     var showWifiInputExpanded by rememberSaveable { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
@@ -82,6 +91,19 @@ fun SettingsTab(vm: RemoteViewModel) {
     var serviceOn by remember { mutableStateOf(ForceRotateAccessibilityService.isEnabled(context)) }
     val remoteEndpoint by vm.wifiInputRemoteEndpoint.collectAsState()
     val autoReconnectOnUnlock by vm.autoReconnectOnUnlock.collectAsState()
+
+    LaunchedEffect(Unit) {
+        vm.refreshInviteConnectivity()
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.refreshInviteConnectivity()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     if (showPicker) {
         ForceRotateAppPickerDialog(
@@ -256,10 +278,15 @@ fun SettingsTab(vm: RemoteViewModel) {
         }
 
         // ----- APPEARANCE & ROTATION -----
+        val activePalette = LocalTvPalette.current
         GlassSettingsGroup("APPEARANCE & ROTATION") {
             GlassSettingsRow(
-                title = "Deckora Dark Theme",
-                subtitle = "Unified Material 3 dark slate palette (#0F172A · #22D3EE · #818CF8)",
+                title = "Active Theme: ${if (activePalette.isDark) "Dark" else "Light"}",
+                subtitle = if (activePalette.isDark) {
+                    "Material 3 Midnight Slate palette (#0F172A · #22D3EE · #818CF8)"
+                } else {
+                    "Material 3 Crisp Cool Light palette (#F8FAFC · #0E7490 · #4F46E5)"
+                },
                 icon = { GlassIconPalette(tint = Accent) }
             )
 
@@ -398,13 +425,13 @@ fun SettingsTab(vm: RemoteViewModel) {
                 Key3D(
                     if (vm.busy) "Please wait..." else "Check for updates",
                     Modifier.fillMaxWidth(),
-                    faceHeight = 44.dp,
+                    faceHeight = 48.dp,
                     fontSize = 13.sp
                 ) {
                     if (!vm.busy) vm.checkUpdate()
                 }
                 vm.updateInfo?.let { info ->
-                    Key3D("Install version ${info.version}", Modifier.fillMaxWidth(), base = Accent, faceHeight = 44.dp, fontSize = 13.sp) {
+                    Key3D("Install version ${info.version}", Modifier.fillMaxWidth(), base = Accent, faceHeight = 48.dp, fontSize = 13.sp) {
                         if (!vm.busy) vm.installUpdate()
                     }
                     if (info.notes.isNotBlank()) {
@@ -413,6 +440,52 @@ fun SettingsTab(vm: RemoteViewModel) {
                 }
             }
         }
+
+        // ----- INVITE & SHARE -----
+        val invitePlan = InviteSharePlanner.plan(vm.isOnlineForInvite, vm.currentVersion())
+        SettingsInviteShareContent(
+            isOnline = vm.isOnlineForInvite,
+            appVersion = vm.currentVersion(),
+            preparingOfflineApk = vm.preparingOfflineApk,
+            statusNote = vm.inviteShareStatus,
+            onInviteOrShare = {
+                val latestPlan = vm.currentInviteSharePlan()
+                if (latestPlan.mode == InviteShareMode.ONLINE_GITHUB_RELEASES) {
+                    try {
+                        context.startActivity(vm.buildOnlineInviteShareIntent())
+                    } catch (_: Exception) {
+                    }
+                } else {
+                    vm.prepareOfflineApkShare { shareIntent ->
+                        if (shareIntent != null) {
+                            try {
+                                context.startActivity(shareIntent)
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                }
+            },
+            onOpenReleases = {
+                try {
+                    context.startActivity(vm.buildOpenReleasesIntent())
+                } catch (_: Exception) {
+                }
+            },
+            onLocalWifiApkShare = {
+                PcToolsState.refreshLocalIp(context)
+                if (!PcToolsState.webHubRunning) {
+                    PcWebcamService.startWebHub(context)
+                }
+                val apkUrl = "${PcToolsState.webcamUrl()}/download/deckora.apk"
+                try {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Deckora Local APK", apkUrl))
+                    Toast.makeText(context, "Copied $apkUrl", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                }
+            }
+        )
 
         // ----- ABOUT -----
         GlassSettingsGroup("ABOUT") {
@@ -473,7 +546,7 @@ fun UpdateProgressIndicator(updateText: String) {
         label = "updateBounce"
     )
     val trackColor = KeyBase
-    val fillColor = DpadGlow.copy(alpha = pulse)
+    val fillColor = Accent.copy(alpha = pulse)
     val dimColor = TextDim
     val activeStep = when {
         updateText.contains("installer", ignoreCase = true) ||
@@ -487,14 +560,15 @@ fun UpdateProgressIndicator(updateText: String) {
         else -> "Checking GitHub releases..."
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(GlassSurfaceElevated, RoundedCornerShape(14.dp))
-            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+        val palette = LocalTvPalette.current
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.panelElevated, RoundedCornerShape(14.dp))
+                .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -552,18 +626,18 @@ fun UpdateProgressIndicator(updateText: String) {
                         .weight(1f)
                         .background(
                             when {
-                                active -> Accent.copy(alpha = 0.25f)
-                                done -> Good.copy(alpha = 0.18f)
-                                else -> trackColor.copy(alpha = 0.55f)
+                                active -> palette.primaryContainer
+                                done -> palette.panel
+                                else -> palette.keyBase
                             },
                             RoundedCornerShape(8.dp)
                         )
                         .border(
                             1.dp,
                             when {
-                                active -> DpadGlow
-                                done -> Good
-                                else -> BorderSubtle
+                                active -> palette.accent
+                                done -> palette.good
+                                else -> palette.borderSubtle
                             },
                             RoundedCornerShape(8.dp)
                         )
@@ -572,7 +646,11 @@ fun UpdateProgressIndicator(updateText: String) {
                 ) {
                     Text(
                         text = label,
-                        color = if (active || done) TextMain else dimColor,
+                        color = when {
+                            active -> palette.onPrimaryContainer
+                            done -> palette.good
+                            else -> palette.textDim
+                        },
                         fontSize = 11.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                     )
@@ -672,7 +750,7 @@ private fun ForceRotateAppPickerDialog(vm: RemoteViewModel, onDismiss: () -> Uni
         onDismissRequest = onDismiss,
         modifier = Modifier
             .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
-            .border(1.dp, GlassBorder, RoundedCornerShape(24.dp)),
+            .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp)),
         containerColor = PanelElevated,
         shape = RoundedCornerShape(24.dp),
         title = { Text("Force-rotate 180°", color = TextMain, fontWeight = FontWeight.Bold) },
@@ -792,8 +870,8 @@ private fun IrSections(vm: RemoteViewModel) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(GlassSurface, bannerShape)
-                .border(1.dp, GlassBorder, bannerShape)
+                .background(PanelElevated, bannerShape)
+                .border(1.dp, BorderSubtle, bannerShape)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -830,8 +908,8 @@ private fun IrSections(vm: RemoteViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(GlassSurface, bannerShape)
-                .border(1.dp, GlassBorder, bannerShape)
+                .background(PanelElevated, bannerShape)
+                .border(1.dp, BorderSubtle, bannerShape)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -961,8 +1039,8 @@ private fun IrSections(vm: RemoteViewModel) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(GlassSurface, RoundedCornerShape(14.dp))
-                        .border(1.dp, if (selected) DpadGlow else BorderSubtle, RoundedCornerShape(14.dp))
+                        .background(PanelElevated, RoundedCornerShape(14.dp))
+                        .border(1.dp, if (selected) Accent else BorderSubtle, RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -978,7 +1056,7 @@ private fun IrSections(vm: RemoteViewModel) {
                         label = if (selected) "Active" else "Use",
                         modifier = Modifier.width(68.dp),
                         base = if (selected) Accent else KeyBase,
-                        faceHeight = 36.dp,
+                        faceHeight = 48.dp,
                         fontSize = 12.sp
                     ) {
                         vm.selectCustomIrRemote(if (selected) null else remote.id)
@@ -990,7 +1068,7 @@ private fun IrSections(vm: RemoteViewModel) {
                     Key3D(
                         label = "Edit",
                         modifier = Modifier.width(62.dp),
-                        faceHeight = 36.dp,
+                        faceHeight = 48.dp,
                         fontSize = 12.sp
                     ) {
                         editingCustomRemote = remote
@@ -1001,7 +1079,7 @@ private fun IrSections(vm: RemoteViewModel) {
                         label = "Del",
                         modifier = Modifier.width(56.dp),
                         base = Danger,
-                        faceHeight = 36.dp,
+                        faceHeight = 48.dp,
                         fontSize = 12.sp
                     ) {
                         vm.deleteCustomIrRemote(remote.id)
@@ -1049,8 +1127,14 @@ private fun WifiSections(vm: RemoteViewModel) {
             )
             Key3D(
                 if (vm.scanning) "Scanning..." else "Scan network for TVs",
-                Modifier.fillMaxWidth()
+                Modifier.fillMaxWidth(),
+                faceHeight = 48.dp
             ) { if (!vm.scanning) vm.scan() }
+            DeckoraAnimatedProgressBanner(
+                title = "Scanning network for ${vm.brand.label} TVs",
+                detail = vm.scanMessage.ifBlank { "Searching local subnet via mDNS & SSDP..." },
+                active = vm.scanning
+            )
             if (vm.scanMessage.isNotEmpty()) {
                 Text(vm.scanMessage, color = TextDim, fontSize = 13.sp)
             }
@@ -1221,17 +1305,24 @@ private fun WifiInputEditorContent(vm: RemoteViewModel, onScanPcQr: () -> Unit =
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
             modifier = Modifier.fillMaxWidth()
         )
+        DeckoraAnimatedProgressBanner(
+            title = "Scanning for Wi-Fi / P2P targets",
+            detail = "Searching local network and Wi-Fi Direct peers...",
+            active = vm.scanningWifiInputPeers ||
+                vm.wifiDirectState.phase == WifiDirectPhase.DISCOVERING ||
+                vm.wifiDirectState.phase == WifiDirectPhase.CONNECTING
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Key3D(
                 label = if (vm.scanningWifiInputPeers) "Scanning..." else "Scan Wi-Fi Input",
                 modifier = Modifier.weight(1f),
-                faceHeight = 40.dp,
+                faceHeight = 48.dp,
                 fontSize = 12.sp
             ) { vm.scanWifiInputPeers() }
             Key3D(
                 label = "Scan Wi-Fi Direct",
                 modifier = Modifier.weight(1f),
-                faceHeight = 40.dp,
+                faceHeight = 48.dp,
                 fontSize = 12.sp
             ) {
                 val missing = vm.wifiDirectMissingPermissions()
@@ -1434,15 +1525,21 @@ private fun SettingsDeviceListsSection(vm: RemoteViewModel) {
                 )
             }
 
+            val anyScanning = btScanState.scanning || vm.scanning || vm.scanningWifiInputPeers
+            DeckoraAnimatedProgressBanner(
+                title = "Scanning for nearby devices",
+                detail = "Discovering TVs, PCs, and Bluetooth devices...",
+                active = anyScanning
+            )
             Key3D(
-                label = if (btScanState.scanning || vm.scanning || vm.scanningWifiInputPeers) {
+                label = if (anyScanning) {
                     "Scanning Devices..."
                 } else {
                     "Scan Paired & Available Devices"
                 },
                 modifier = Modifier.fillMaxWidth(),
                 base = Accent,
-                faceHeight = 42.dp,
+                faceHeight = 48.dp,
                 fontSize = 13.sp
             ) {
                 runCombinedScan()
@@ -1573,6 +1670,110 @@ private fun SettingsDeviceListsSection(vm: RemoteViewModel) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsInviteShareContent(
+    isOnline: Boolean,
+    appVersion: String,
+    preparingOfflineApk: Boolean,
+    onInviteOrShare: () -> Unit,
+    onLocalWifiApkShare: () -> Unit,
+    onOpenReleases: () -> Unit = onInviteOrShare,
+    statusNote: String = ""
+) {
+    val palette = LocalTvPalette.current
+    val plan = InviteSharePlanner.plan(isOnline, appVersion)
+
+    GlassSettingsGroup(
+        header = "INVITE & SHARE",
+        modifier = Modifier.testTag(DeckoraTestTags.SETTINGS_INVITE_SHARE)
+    ) {
+        GlassSettingsRow(
+            title = "Invite & Share Deckora",
+            subtitle = if (isOnline) {
+                "Online · Share or open GitHub Releases"
+            } else {
+                "Offline · Share app APK locally via Bluetooth"
+            },
+            value = "v$appVersion",
+            icon = { tint -> GlassIconCast(tint) },
+            onClick = onInviteOrShare
+        )
+
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            DeckoraAnimatedProgressBanner(
+                title = "Preparing Deckora APK",
+                detail = "Exporting v$appVersion for local Bluetooth / Wi-Fi transfer...",
+                active = preparingOfflineApk
+            )
+
+            Text(
+                text = if (isOnline) {
+                    "Internet detected — share or open the official GitHub Releases page (${plan.releaseUrl})."
+                } else {
+                    "No internet detected — share the installed Deckora APK locally via Bluetooth or your phone's local Wi-Fi / Hotspot link."
+                },
+                color = palette.textDim,
+                fontSize = 12.sp
+            )
+
+            if (isOnline) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Key3D(
+                        label = "Share Download Link",
+                        modifier = Modifier.weight(1f),
+                        base = palette.accent,
+                        faceHeight = 48.dp,
+                        fontSize = 12.sp,
+                        onClick = onInviteOrShare
+                    )
+                    Key3D(
+                        label = "Open GitHub Releases",
+                        modifier = Modifier.weight(1f),
+                        base = palette.secondary,
+                        faceHeight = 48.dp,
+                        fontSize = 12.sp,
+                        onClick = onOpenReleases
+                    )
+                }
+            } else {
+                Key3D(
+                    label = if (preparingOfflineApk) "Preparing APK..." else "Share APK via Bluetooth",
+                    modifier = Modifier.fillMaxWidth(),
+                    base = palette.accent,
+                    faceHeight = 48.dp,
+                    fontSize = 13.sp,
+                    enabled = !preparingOfflineApk,
+                    onClick = onInviteOrShare
+                )
+            }
+
+            Key3D(
+                label = "Local Wi-Fi / Hotspot APK Link",
+                modifier = Modifier.fillMaxWidth(),
+                base = palette.keyBase,
+                faceHeight = 48.dp,
+                fontSize = 12.sp,
+                onClick = onLocalWifiApkShare
+            )
+
+            if (statusNote.isNotBlank()) {
+                Text(
+                    text = statusNote,
+                    color = palette.accentText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
     }

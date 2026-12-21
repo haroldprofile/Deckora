@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,9 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -60,6 +59,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,7 +76,15 @@ enum class RadarDeviceKind(val badge: String) {
     WIFI_INPUT_PC("PC"),
     WIFI_INPUT_PHONE("Phone"),
     WIFI_DIRECT("P2P"),
-    BLUETOOTH("BT")
+    BLUETOOTH("BT");
+
+    fun toDeviceIconKind(): DeviceIconKind = when (this) {
+        WIFI_TV -> DeviceIconKind.TV
+        WIFI_INPUT_PC -> DeviceIconKind.PC_LAPTOP
+        WIFI_INPUT_PHONE -> DeviceIconKind.PHONE
+        WIFI_DIRECT -> DeviceIconKind.WIFI_DIRECT
+        BLUETOOTH -> DeviceIconKind.BLUETOOTH
+    }
 }
 
 enum class RadarCategoryFilter(val label: String) {
@@ -246,9 +254,15 @@ object RadarScannerLogic {
                     val host = saved.host.trim().ifEmpty { saved.remoteEndpoint.trim() }
                     if (host.isNotEmpty() && pairedInputHosts.add(host)) {
                         val isP2p = saved.id.startsWith("winput:p2p:")
-                        val kind = if (isP2p) RadarDeviceKind.WIFI_DIRECT else RadarDeviceKind.WIFI_INPUT_PC
+                        val kind = when {
+                            isP2p -> RadarDeviceKind.WIFI_DIRECT
+                            saved.inputTarget == WifiInputTarget.ANDROID -> RadarDeviceKind.WIFI_INPUT_PHONE
+                            else -> RadarDeviceKind.WIFI_INPUT_PC
+                        }
                         val sub = when {
                             isP2p -> "Wi-Fi Direct · $host"
+                            saved.inputTarget == WifiInputTarget.ANDROID ->
+                                "Phone · ${saved.host.ifBlank { saved.remoteEndpoint }}"
                             saved.host.isNotBlank() -> "${saved.host.trim()}:${saved.port}"
                             else -> saved.remoteEndpoint.trim()
                         }
@@ -569,15 +583,6 @@ fun RadarScannerView(
         ),
         label = "radarAngle"
     )
-    val searchBarFraction by transition.animateFloat(
-        initialValue = 0.20f,
-        targetValue = 0.92f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "radarProgress"
-    )
 
     fun activateNode(node: RadarDeviceNode) {
         if (node.id.startsWith("saved:")) {
@@ -798,97 +803,73 @@ fun RadarScannerView(
                 val dx = (fx * radiusPx).roundToInt()
                 val dy = (fy * radiusPx).roundToInt()
                 val nodeShape = RoundedCornerShape(50)
+                val nodeBg = if (node.isActive) palette.primaryContainer else palette.panelElevated
+                val nodeBorder = if (node.isActive) palette.accent else palette.borderSubtle
+                val nodeText = if (node.isActive) palette.onPrimaryContainer else palette.textMain
+                val nodeIconTint = if (node.isActive) palette.onPrimaryContainer else palette.accent
                 Row(
                     modifier = Modifier
                         .offset { IntOffset(dx, dy) }
                         .clip(nodeShape)
-                        .background(
-                            Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)),
-                            nodeShape
-                        )
+                        .background(nodeBg, nodeShape)
                         .border(
                             width = if (node.isActive) 1.5.dp else 1.dp,
-                            color = if (node.isActive) glow else GlassBorder,
+                            color = nodeBorder,
                             shape = nodeShape
                         )
-                        .clickable { activateNode(node) }
+                        .clickable(role = Role.Button) { activateNode(node) }
                         .padding(horizontal = 9.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .background(if (node.isActive) Good else glow, CircleShape)
+                    DeviceTypeIcon(
+                        kind = node.kind.toDeviceIconKind(),
+                        tint = nodeIconTint,
+                        modifier = Modifier.size(13.dp),
+                        contentDescription = node.kind.toDeviceIconKind().contentDescription
                     )
                     Text(
-                        text = "${node.kind.badge} · ${node.label}",
-                        color = TextMain,
+                        text = node.label,
+                        color = nodeText,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 96.dp)
+                        modifier = Modifier.widthIn(max = 92.dp)
                     )
                 }
             }
         }
 
-        // Scanning progress bar & Bluetooth status
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (isSearching) "Device searching..." else "Ready to scan",
-                    color = TextMain,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                val statusHint = when {
-                    btScanState.statusMessage.isNotBlank() -> btScanState.statusMessage
-                    vm.wifiDirectState.statusText.isNotBlank() && vm.wifiDirectState.phase != WifiDirectPhase.IDLE ->
-                        vm.wifiDirectState.statusText
-                    else -> ""
-                }
-                if (statusHint.isNotBlank()) {
-                    Text(
-                        text = statusHint,
-                        color = TextDim,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 190.dp)
-                    )
-                }
-            }
-            val barFillFrac = if (isSearching) searchBarFraction else if (partitioned.radarNodes.isNotEmpty()) 1f else 0.14f
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(50))
-            ) {
-                drawRoundRect(
-                    color = borderColor.copy(alpha = if (isDark) 0.25f else 0.45f),
-                    size = size,
-                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
-                )
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(listOf(palette.accent, glow)),
-                    size = Size(size.width * barFillFrac, size.height),
-                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
-                )
-            }
-            if (btNonFatalNotice.isNotBlank()) {
-                Text(
-                    text = btNonFatalNotice,
-                    color = Warn,
-                    fontSize = 12.sp
-                )
-            }
+        // Animated scan progress banner while scanning + non-fatal Bluetooth notice
+        val statusHint = when {
+            btScanState.statusMessage.isNotBlank() -> btScanState.statusMessage
+            vm.wifiDirectState.statusText.isNotBlank() && vm.wifiDirectState.phase != WifiDirectPhase.IDLE ->
+                vm.wifiDirectState.statusText
+            else -> ""
+        }
+        DeckoraAnimatedProgressBanner(
+            title = "Scanning nearby devices",
+            detail = statusHint.ifBlank { "Searching Wi-Fi TVs, PCs, Phones, Wi-Fi Direct & Bluetooth..." },
+            active = isSearching,
+            progress = null,
+            accent = glow
+        )
+        if (!isSearching && statusHint.isNotBlank()) {
+            Text(
+                text = statusHint,
+                color = palette.textDim,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (btNonFatalNotice.isNotBlank()) {
+            Text(
+                text = btNonFatalNotice,
+                color = palette.warn,
+                fontSize = 12.sp
+            )
         }
 
         // Action buttons: Scan All (automated BT enable + Wi-Fi/P2P) + Wi-Fi Direct P2P
@@ -897,7 +878,7 @@ fun RadarScannerView(
                 label = if (isSearching) "Scanning..." else "Scan nearby",
                 modifier = Modifier.weight(1.2f),
                 base = Accent,
-                faceHeight = 42.dp,
+                faceHeight = 48.dp,
                 fontSize = 13.sp
             ) {
                 triggerFullScan()
@@ -905,7 +886,7 @@ fun RadarScannerView(
             Key3D(
                 label = "Wi-Fi Direct",
                 modifier = Modifier.weight(1f),
-                faceHeight = 42.dp,
+                faceHeight = 48.dp,
                 fontSize = 12.sp
             ) {
                 val missing = vm.wifiDirectMissingPermissions()
@@ -1005,7 +986,7 @@ fun RadarScannerView(
                 label = "Connect",
                 modifier = Modifier.width(96.dp),
                 base = Accent,
-                faceHeight = 46.dp,
+                faceHeight = 48.dp,
                 fontSize = 13.sp
             ) {
                 val host = manualIp.trim()
@@ -1032,24 +1013,24 @@ private fun RadarFilterChip(
     glowColor: Color,
     onClick: () -> Unit
 ) {
+    val palette = LocalTvPalette.current
     val shape = RoundedCornerShape(50)
-    val bg = if (selected) {
-        Brush.verticalGradient(listOf(glowColor.copy(alpha = 0.28f), Accent.copy(alpha = 0.18f)))
-    } else {
-        Brush.verticalGradient(listOf(GlassSurfaceElevated, GlassSurface))
-    }
+    val bgColor = if (selected) palette.primaryContainer else palette.panelElevated
+    val borderColor = if (selected) glowColor else palette.borderSubtle
+    val textColor = if (selected) palette.onPrimaryContainer else palette.textMain
     Box(
         modifier = Modifier
+            .heightIn(min = 38.dp)
             .clip(shape)
-            .background(bg, shape)
-            .border(1.dp, if (selected) glowColor else GlassBorder, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .background(bgColor, shape)
+            .border(if (selected) 1.5.dp else 1.dp, borderColor, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = TextMain,
+            color = textColor,
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1
@@ -1065,33 +1046,35 @@ private fun RadarCollapsibleSection(
     onToggle: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val palette = LocalTvPalette.current
     val containerShape = RoundedCornerShape(18.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(containerShape)
-            .background(GlassSurface, containerShape)
-            .border(1.dp, GlassBorder, containerShape)
+            .background(palette.panel, containerShape)
+            .border(1.dp, palette.borderSubtle, containerShape)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onToggle),
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onToggle),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    color = TextMain,
+                    color = palette.textMain,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = subtitle,
-                    color = TextDim,
+                    color = palette.textDim,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1100,8 +1083,8 @@ private fun RadarCollapsibleSection(
             Key3D(
                 label = if (expanded) "Hide ▲" else "Show ▼",
                 modifier = Modifier.width(84.dp),
-                base = if (expanded) Accent else KeyBase,
-                faceHeight = 34.dp,
+                base = if (expanded) palette.accent else palette.keyBase,
+                faceHeight = 48.dp,
                 fontSize = 11.sp,
                 onClick = onToggle
             )
@@ -1121,41 +1104,64 @@ private fun RadarDeviceRow(
     glowColor: Color,
     onClick: () -> Unit
 ) {
+    val palette = LocalTvPalette.current
     val rowShape = RoundedCornerShape(14.dp)
+    val iconBadgeShape = RoundedCornerShape(10.dp)
+    val iconKind = node.kind.toDeviceIconKind()
+    val rowBg = if (node.isActive) palette.primaryContainer else palette.panelElevated
+    val rowBorder = if (node.isActive) glowColor else palette.borderSubtle
+    val titleColor = if (node.isActive) palette.onPrimaryContainer else palette.textMain
+    val subColor = if (node.isActive) palette.onPrimaryContainer.copy(alpha = 0.85f) else palette.textDim
+    val iconBg = if (node.isActive) palette.panel else palette.keyBase
+    val iconTint = if (node.isActive) palette.accent else palette.accent
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .clip(rowShape)
-            .background(GlassSurfaceElevated, rowShape)
-            .border(1.dp, if (node.isActive) glowColor else BorderSubtle, rowShape)
-            .clickable(onClick = onClick)
+            .background(rowBg, rowShape)
+            .border(if (node.isActive) 1.5.dp else 1.dp, rowBorder, rowShape)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Badge3D(text = node.kind.badge, tone = if (node.isActive) Good else Accent)
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(iconBadgeShape)
+                .background(iconBg, iconBadgeShape)
+                .border(1.dp, palette.borderSubtle, iconBadgeShape),
+            contentAlignment = Alignment.Center
+        ) {
+            DeviceTypeIcon(
+                kind = iconKind,
+                tint = iconTint,
+                modifier = Modifier.size(20.dp),
+                contentDescription = iconKind.contentDescription
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = node.label,
-                color = TextMain,
+                color = titleColor,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = node.subtitle,
-                color = TextDim,
+                text = "${node.kind.badge} · ${node.subtitle}",
+                color = subColor,
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Text(
+        Badge3D(
             text = actionLabel,
-            color = if (node.isActive) Good else glowColor,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold
+            tone = if (node.isActive) palette.good else palette.accent
         )
     }
 }

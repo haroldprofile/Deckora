@@ -26,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -457,19 +456,15 @@ private fun DragLockTogglePill(
     val pillShape = RoundedCornerShape(50)
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
-    val activeTop = resolveKeyFaceTop(palette.accent, palette, Color.White)
-    val bgBrush = if (active) {
-        Brush.verticalGradient(listOf(activeTop, palette.accent))
-    } else {
-        Brush.verticalGradient(listOf(GlassSurfaceElevated, GlassSurface))
-    }
-    val borderColor = if (active) DpadGlow else GlassBorder
+    val bgColor = if (active) palette.accent else palette.panelElevated
+    val labelColor = if (active) resolveKeyLabelColor(palette.accent, palette) else palette.textMain
+    val borderColor = if (active) palette.accent else palette.borderSubtle
 
     Box(
         modifier = modifier
             .height(31.dp)
             .clip(pillShape)
-            .background(bgBrush, pillShape)
+            .background(bgColor, pillShape)
             .border(1.dp, borderColor, pillShape)
             .clickable(role = Role.Button) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -481,7 +476,7 @@ private fun DragLockTogglePill(
     ) {
         Text(
             text = if (active) "Drag Lock ✓" else "Drag Lock",
-            color = if (active) Color.White else TextMain,
+            color = labelColor,
             fontSize = 10.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 1,

@@ -10,19 +10,32 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
@@ -33,6 +46,15 @@ enum class PcToolsSubTab(val label: String) {
     PRESENTER("Presenter"),
     APPS_POWER("Apps & Power")
 }
+
+data class SelectedTransferFile(
+    val uri: Uri,
+    val name: String,
+    val sizeBytes: Long,
+    val mimeType: String = "application/octet-stream",
+    val stagedId: String = "",
+    val cachedFile: File? = null
+)
 
 object ArtworkDecodeHelper {
     const val MAX_DECODED_BYTES = 96 * 1024
@@ -117,6 +139,95 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _pcToolsSubTab = MutableStateFlow(PcToolsSubTab.HUB_QR)
     val pcToolsSubTab: StateFlow<PcToolsSubTab> = _pcToolsSubTab.asStateFlow()
+
+    private val _selectedDeckoraTool = MutableStateFlow<DeckoraTool?>(null)
+    val selectedDeckoraTool: StateFlow<DeckoraTool?> = _selectedDeckoraTool.asStateFlow()
+
+    var activeApplianceOption by mutableStateOf(
+        store.lastApplianceOption ?: inferInitialApplianceOption(
+            store.connectionMode,
+            store.irCategory,
+            store.wifiInputTarget
+        )
+    )
+        private set
+
+    // ---- R4 Interactive Copy/Paste & Screenshot Sync ----
+    private var _clipboardTargetMode by mutableStateOf(ClipboardTargetMode.PHONE_TO_PC)
+    val clipboardTargetMode: ClipboardTargetMode
+        get() = _clipboardTargetMode
+    var clipboardTextDraft by mutableStateOf("")
+        private set
+    var clipboardSyncing by mutableStateOf(false)
+        private set
+    var clipboardStatusMessage by mutableStateOf("")
+        private set
+    var clipboardHistory by mutableStateOf(store.loadClipboardHistory())
+        private set
+    private var _screenshotSourceMode by mutableStateOf("Both")
+    val screenshotSourceMode: String
+        get() = _screenshotSourceMode
+    var phoneScreenshotBytes by mutableStateOf<ByteArray?>(null)
+        private set
+    var phoneScreenshotMime by mutableStateOf("image/png")
+        private set
+    var phoneScreenshotBitmap by mutableStateOf<Bitmap?>(null)
+        private set
+    var laptopScreenshotBytes by mutableStateOf<ByteArray?>(null)
+        private set
+    var laptopScreenshotMime by mutableStateOf("image/png")
+        private set
+    var laptopScreenshotBitmap by mutableStateOf<Bitmap?>(null)
+        private set
+    val webHubClipboardUrl: String
+        get() = PcToolsState.clipboardUrl()
+
+    // ---- R4 Fast File Transfer ----
+    var preferredFileTransport by mutableStateOf(store.preferredFileTransport)
+        private set
+    var transportSnapshot by mutableStateOf(LocalTransportSnapshot())
+        private set
+    val availableTransports: List<FileTransportType>
+        get() = FileTransferTransportSelector.selectOrderedTransports(
+            transportSnapshot,
+            preferredFileTransport
+        )
+    private var _selectedTransferFiles by mutableStateOf<List<SelectedTransferFile>>(emptyList())
+    val selectedTransferFiles: List<SelectedTransferFile>
+        get() = _selectedTransferFiles
+    var stagedSharedFiles by mutableStateOf(WebHubFileRegistry.listFiles())
+        private set
+    var fileTransferInProgress by mutableStateOf(false)
+        private set
+    var fileTransferProgress by mutableStateOf<Float?>(null)
+        private set
+    var fileTransferSpeedLabel by mutableStateOf("")
+        private set
+    var fileTransferActiveTransport by mutableStateOf<FileTransportType?>(null)
+        private set
+    var fileTransferFallbackNotice by mutableStateOf("")
+        private set
+    var fileTransferDetail by mutableStateOf("")
+        private set
+    var fileTransferTargetHost by mutableStateOf("")
+        private set
+    var fileTransferTargetBtAddress by mutableStateOf(store.btAddress)
+        private set
+    val webHubFilesUrl: String
+        get() = PcToolsState.filesUrl()
+
+    @Volatile
+    private var activeFileTransferCancel: AtomicBoolean? = null
+    private var clipboardStoreUnsubscribe: (() -> Unit)? = null
+    private var fileRegistryUnsubscribe: (() -> Unit)? = null
+
+    // ---- R5 Settings Invite & Share ----
+    var isOnlineForInvite by mutableStateOf(NetworkConnectivityChecker.isInternetAvailable(application))
+        private set
+    var preparingOfflineApk by mutableStateOf(false)
+        private set
+    var inviteShareStatus by mutableStateOf("")
+        private set
 
     private val _nowPlaying = MutableStateFlow(NowPlayingState())
     val nowPlaying: StateFlow<NowPlayingState> = _nowPlaying.asStateFlow()
@@ -401,12 +512,18 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         refreshUsbIrStatus()
         PcToolsState.inputReceiverPin = androidInputReceiverPin
         wifiDirectManager.onStateChanged = { next ->
-            mainHandler.post { wifiDirectState = next }
+            mainHandler.post {
+                wifiDirectState = next
+                refreshFileTransferTransports()
+            }
         }
         wifiDirectManager.onTargetIpResolved = { resolvedIp ->
             mainHandler.post {
                 if (resolvedIp.isNotBlank()) {
                     updateWifiInputHost(resolvedIp)
+                    if (fileTransferTargetHost.isBlank()) {
+                        fileTransferTargetHost = resolvedIp
+                    }
                     if (audioTransport == AudioTransport.WIFI_DIRECT && audioTargetIp.isBlank()) {
                         audioTargetIp = resolvedIp
                     }
@@ -418,6 +535,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+        clipboardStoreUnsubscribe = WebHubClipboardStore.addListener { snap ->
+            onWebHubClipboardUpdated(snap)
+        }
+        fileRegistryUnsubscribe = WebHubFileRegistry.addListener { files ->
+            mainHandler.post { stagedSharedFiles = files }
+        }
+        refreshFileTransferTransports()
+        refreshInviteConnectivity()
         if (shouldAutoConnect(connectionMode, ip, btAddress, wifiInputHost, _wifiInputRemoteEndpoint.value)) {
             connect()
         }
@@ -529,9 +654,78 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         disconnect()
         connectionMode = mode
         store.connectionMode = mode
+        activeApplianceOption = inferInitialApplianceOption(mode, irCategory, wifiInputTarget)
         notice = ""
         if (mode == ConnectionMode.IR) {
             connect()
+        }
+    }
+
+    fun selectRemoteAppliance(option: RemoteApplianceOption, preferIrForTv: Boolean = false) {
+        val targetCategory = option.irCategory
+        val plan = RemoteApplianceSelector.resolveSelection(
+            option = option,
+            storedProfileIdForCategory = targetCategory?.let { store.irProfileFor(it) },
+            currentCustomRemote = selectedCustomIrRemote,
+            availableProfiles = targetCategory?.let { IrDatabase.profilesFor(it) }.orEmpty(),
+            preferIrForTv = preferIrForTv
+        )
+
+        activeApplianceOption = plan.option
+        store.lastApplianceOption = plan.option
+        if (plan.shouldClearIncompatibleCustomRemote) {
+            selectCustomIrRemote(null)
+        }
+        notice = ""
+
+        when (plan.connectionMode) {
+            ConnectionMode.IR -> {
+                val category = plan.irCategory ?: ApplianceCategory.TV
+                irCategory = category
+                store.irCategory = category
+                val resolved = resolveIrProfile(category, plan.resolvedProfileId ?: store.irProfileFor(category))
+                irProfile = resolved
+                store.saveIrProfile(category, resolved.id)
+                resetAcState()
+                if (connectionMode != ConnectionMode.IR) {
+                    disconnect()
+                    connectionMode = ConnectionMode.IR
+                    store.connectionMode = ConnectionMode.IR
+                }
+                connect()
+            }
+            ConnectionMode.WIFI -> {
+                if (connectionMode != ConnectionMode.WIFI) {
+                    disconnect()
+                    connectionMode = ConnectionMode.WIFI
+                    store.connectionMode = ConnectionMode.WIFI
+                }
+                connect()
+            }
+            ConnectionMode.WIFI_INPUT -> {
+                val target = plan.inputTarget ?: WifiInputTarget.PC
+                wifiInputTarget = target
+                store.wifiInputTarget = target
+                if (connectionMode != ConnectionMode.WIFI_INPUT) {
+                    disconnect()
+                    connectionMode = ConnectionMode.WIFI_INPUT
+                    store.connectionMode = ConnectionMode.WIFI_INPUT
+                }
+                if (wifiInputHost.trim().isNotEmpty() || _wifiInputRemoteEndpoint.value.trim().isNotEmpty()) {
+                    connect()
+                } else {
+                    status = "Enter target IP, remote endpoint, or scan PC QR"
+                    notice = "Choose a saved ${target.label} or enter its IP in Devices / Settings."
+                }
+            }
+            ConnectionMode.BLUETOOTH -> {
+                if (connectionMode != ConnectionMode.BLUETOOTH) {
+                    disconnect()
+                    connectionMode = ConnectionMode.BLUETOOTH
+                    store.connectionMode = ConnectionMode.BLUETOOTH
+                }
+                connect()
+            }
         }
     }
 
@@ -687,6 +881,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
         store.saveCustomIrRemotes(customIrRemotes.toList())
         val saved = saveCustomIrAsDevice(remote, customName)
+        activeApplianceOption = RemoteApplianceOption.fromIrCategory(profile.category)
+        store.lastApplianceOption = activeApplianceOption
         if (connectionMode != ConnectionMode.IR) {
             disconnect()
             connectionMode = ConnectionMode.IR
@@ -725,6 +921,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         irProfile = resolveIrProfile(category, store.irProfileFor(category))
         resetAcState()
         if (connectionMode == ConnectionMode.IR) {
+            activeApplianceOption = RemoteApplianceOption.fromIrCategory(category)
             connect()
         }
     }
@@ -738,6 +935,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         store.saveIrProfile(irCategory, profile.id)
         resetAcState()
         if (connectionMode == ConnectionMode.IR) {
+            activeApplianceOption = RemoteApplianceOption.fromIrCategory(profile.category)
             connect()
         }
     }
@@ -825,6 +1023,13 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         if (target == wifiInputTarget) return
         wifiInputTarget = target
         store.wifiInputTarget = target
+        if (connectionMode == ConnectionMode.WIFI_INPUT) {
+            activeApplianceOption = if (target == WifiInputTarget.ANDROID) {
+                RemoteApplianceOption.ANDROID_DEVICE
+            } else {
+                RemoteApplianceOption.PC_LAPTOP
+            }
+        }
     }
 
     fun updateWifiInputPin(pin: String) {
@@ -845,6 +1050,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPcToolsSubTab(tab: PcToolsSubTab) {
         _pcToolsSubTab.value = tab
+        _selectedDeckoraTool.value = DeckoraTool.fromSubTab(tab)
+    }
+
+    fun selectDeckoraTool(tool: DeckoraTool?) {
+        _selectedDeckoraTool.value = tool
+        if (tool != null) {
+            _pcToolsSubTab.value = tool.toSubTab()
+        }
     }
 
     fun applyPairingQrPayload(payload: PcPairingQrPayload) {
@@ -883,12 +1096,15 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 host = cleanHost,
                 port = safePort,
                 remoteEndpoint = cleanRemote,
+                inputTarget = WifiInputTarget.PC,
                 lastUsedMs = System.currentTimeMillis()
             )
         )
 
         connectionMode = ConnectionMode.WIFI_INPUT
         store.connectionMode = ConnectionMode.WIFI_INPUT
+        activeApplianceOption = RemoteApplianceOption.PC_LAPTOP
+        store.lastApplianceOption = RemoteApplianceOption.PC_LAPTOP
         notice = ""
         connect()
     }
@@ -1466,6 +1682,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         c.onPcApps = { list -> mainHandler.post { _pcApps.value = list } }
         c.onSpotlightState = { sp -> mainHandler.post { _spotlightState.value = sp } }
         c.onCommandResult = { res -> mainHandler.post { _commandResult.value = res } }
+        c.onClipboardData = { data -> handleIncomingClipboardData(data) }
         client = c
         c.connect()
     }
@@ -1500,6 +1717,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             host = cleanHost,
             port = port.coerceIn(1, 65535),
             remoteEndpoint = cleanRemote,
+            inputTarget = wifiInputTarget,
             lastUsedMs = System.currentTimeMillis()
         )
         saveDevice(device)
@@ -1816,6 +2034,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     host = host,
                     port = wifiInputPort.coerceIn(1, 65535),
                     remoteEndpoint = remote,
+                    inputTarget = wifiInputTarget,
                     lastUsedMs = now
                 )
             }
@@ -1855,11 +2074,13 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun saveCustomIrAsDevice(remote: CustomIrRemote, customName: String? = null): SavedDevice {
         val id = SavedDevice.irId(remote.id)
         val existing = savedDevices.firstOrNull { it.id == id }
+        val inferredCategory = SavedDevice.inferApplianceCategory(remote.applianceType)
         val device = SavedDevice(
             id = id,
             name = customName?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.name ?: remote.name,
             type = SavedDeviceType.CUSTOM_IR,
             irRemoteId = remote.id,
+            applianceCategory = inferredCategory,
             lastUsedMs = System.currentTimeMillis()
         )
         saveDevice(device)
@@ -1894,6 +2115,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 reloadApps()
                 connectionMode = ConnectionMode.WIFI
                 store.connectionMode = ConnectionMode.WIFI
+                activeApplianceOption = RemoteApplianceOption.SMART_TV
+                store.lastApplianceOption = RemoteApplianceOption.SMART_TV
                 connect()
             }
             SavedDeviceType.WIFI_INPUT -> {
@@ -1903,6 +2126,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 val transport = if (isP2p) WifiInputTransport.WIFI_DIRECT else WifiInputTransport.LOCAL_WIFI
                 val safePort = device.port.coerceIn(1, 65535)
                 val normalizedRemote = WifiInputEndpointResolver.normalizeRemoteEndpoint(device.remoteEndpoint)
+                val restoredTarget = when {
+                    device.inputTarget == WifiInputTarget.ANDROID -> WifiInputTarget.ANDROID
+                    device.inputTarget == WifiInputTarget.PC -> WifiInputTarget.PC
+                    isP2p && device.name.contains("phone", ignoreCase = true) -> WifiInputTarget.ANDROID
+                    else -> WifiInputTarget.PC
+                }
                 wifiInputHost = device.host
                 store.wifiInputHost = device.host
                 wifiInputPort = safePort
@@ -1911,8 +2140,16 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 store.wifiInputRemoteEndpoint = normalizedRemote
                 wifiInputTransport = transport
                 store.wifiInputTransport = transport
+                wifiInputTarget = restoredTarget
+                store.wifiInputTarget = restoredTarget
                 connectionMode = ConnectionMode.WIFI_INPUT
                 store.connectionMode = ConnectionMode.WIFI_INPUT
+                activeApplianceOption = if (restoredTarget == WifiInputTarget.ANDROID) {
+                    RemoteApplianceOption.ANDROID_DEVICE
+                } else {
+                    RemoteApplianceOption.PC_LAPTOP
+                }
+                store.lastApplianceOption = activeApplianceOption
                 connect()
             }
             SavedDeviceType.BLUETOOTH_HID -> {
@@ -1924,18 +2161,28 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 store.btMouse = device.btMouse
                 connectionMode = ConnectionMode.BLUETOOTH
                 store.connectionMode = ConnectionMode.BLUETOOTH
+                activeApplianceOption = RemoteApplianceOption.PC_LAPTOP
                 connect()
             }
             SavedDeviceType.CUSTOM_IR -> {
-                if (customIrRemotes.none { it.id == device.irRemoteId }) {
+                val customRemote = customIrRemotes.firstOrNull { it.id == device.irRemoteId }
+                if (customRemote == null) {
                     notice = "This custom IR remote was deleted."
                     return
                 }
                 client?.close()
                 client = null
+                val restoredCat = device.applianceCategory
+                    ?: SavedDevice.inferApplianceCategory(customRemote.applianceType)
+                    ?: irCategory
+                irCategory = restoredCat
+                store.irCategory = restoredCat
+                irProfile = resolveIrProfile(restoredCat, store.irProfileFor(restoredCat))
                 selectCustomIrRemote(device.irRemoteId)
                 connectionMode = ConnectionMode.IR
                 store.connectionMode = ConnectionMode.IR
+                activeApplianceOption = RemoteApplianceOption.fromIrCategory(restoredCat)
+                store.lastApplianceOption = activeApplianceOption
                 connect()
             }
         }
@@ -2227,7 +2474,1118 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // ---- R4 Interactive Copy/Paste & Screenshot Sync ----
+
+    private fun ensureWebHubStarted(): String {
+        PcToolsState.refreshLocalIp(ctx)
+        if (!PcToolsState.webHubRunning) {
+            PcWebcamService.startWebHub(ctx)
+        }
+        return PcToolsState.clipboardUrl()
+    }
+
+    private fun appendClipboardHistory(text: String, source: String, timestampMs: Long = System.currentTimeMillis()) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val existing = clipboardHistory.filterNot { it.text == clean && it.source == source }
+        val updated = (listOf(
+            ClipboardHistoryItem(
+                id = UUID.randomUUID().toString().replace("-", "").take(12),
+                text = clean.take(4096),
+                source = source.ifBlank { "Phone" },
+                timestampMs = timestampMs
+            )
+        ) + existing).take(20)
+        clipboardHistory = updated
+        store.saveClipboardHistory(updated)
+    }
+
+    private fun decodeBoundedBitmap(bytes: ByteArray, maxDimension: Int = 1920): Bitmap? {
+        if (bytes.isEmpty()) return null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > maxDimension || bounds.outHeight / sampleSize > maxDimension) {
+                sampleSize *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize.coerceAtLeast(1) }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun onWebHubClipboardUpdated(snap: WebHubClipboardStore.Snapshot) {
+        if (snap.source == "Phone") return
+        val srcLabel = snap.source.ifBlank { "Web Hub" }
+        if (snap.hasText) {
+            mainHandler.post {
+                clipboardTextDraft = snap.text
+                appendClipboardHistory(snap.text, srcLabel, snap.timestampMs)
+                clipboardStatusMessage = "Received text from $srcLabel."
+                clipboardSyncing = false
+            }
+        } else if (snap.hasImage) {
+            val imgCopy = snap.imageBytes.copyOf()
+            thread(name = "webhub-shot-decode") {
+                val bmp = decodeBoundedBitmap(imgCopy)
+                mainHandler.post {
+                    laptopScreenshotBytes = imgCopy
+                    laptopScreenshotMime = snap.mime
+                    laptopScreenshotBitmap = bmp
+                    clipboardStatusMessage = "Received screenshot from $srcLabel (${imgCopy.size / 1024} KB)."
+                    clipboardSyncing = false
+                }
+            }
+        }
+    }
+
+    private fun handleIncomingClipboardData(data: WifiInputMessage.ClipboardData) {
+        if (!data.ok) {
+            mainHandler.post {
+                clipboardSyncing = false
+                if (data.error.isNotBlank()) {
+                    clipboardStatusMessage = data.error
+                }
+            }
+            return
+        }
+        val src = data.source.ifBlank { "Peer" }
+        if (data.mime.startsWith("image/") && data.imageBase64.isNotBlank()) {
+            thread(name = "peer-shot-decode") {
+                val bytes = ClipboardImageCodec.decodeBase64(data.imageBase64)
+                val bmp = bytes?.let { decodeBoundedBitmap(it) }
+                mainHandler.post {
+                    clipboardSyncing = false
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        laptopScreenshotBytes = bytes
+                        laptopScreenshotMime = data.mime
+                        laptopScreenshotBitmap = bmp
+                        WebHubClipboardStore.setImage(bytes, data.mime, src)
+                        clipboardStatusMessage = "Pulled screenshot from $src (${bytes.size / 1024} KB)."
+                    } else {
+                        clipboardStatusMessage = "Received empty or invalid screenshot from $src."
+                    }
+                }
+            }
+        } else if (data.text.isNotEmpty()) {
+            mainHandler.post {
+                clipboardSyncing = false
+                clipboardTextDraft = data.text
+                appendClipboardHistory(data.text, src, if (data.timestampMs > 0L) data.timestampMs else System.currentTimeMillis())
+                AndroidClipboardBridge.writeText(ctx, "Deckora", data.text)
+                clipboardStatusMessage = "Pulled clipboard text from $src."
+            }
+        } else {
+            mainHandler.post {
+                clipboardSyncing = false
+                clipboardStatusMessage = "Target clipboard is empty."
+            }
+        }
+    }
+
+    fun setClipboardTargetMode(mode: ClipboardTargetMode) {
+        _clipboardTargetMode = mode
+        clipboardStatusMessage = ""
+        if (mode == ClipboardTargetMode.WEB_HUB) {
+            val url = ensureWebHubStarted()
+            clipboardStatusMessage = "Web Hub bridge active at $url"
+        }
+    }
+
+    fun updateClipboardTextDraft(text: String) {
+        clipboardTextDraft = text
+    }
+
+    fun pasteFromPhoneClipboard() {
+        val textRes = AndroidClipboardBridge.readText(ctx)
+        val text = textRes.getOrNull()
+        if (!text.isNullOrEmpty()) {
+            clipboardTextDraft = text
+            clipboardStatusMessage = "Pasted from phone clipboard."
+            return
+        }
+        val imgBytes = AndroidClipboardBridge.readImageBytes(ctx)
+        if (imgBytes != null && imgBytes.isNotEmpty()) {
+            clipboardSyncing = true
+            thread(name = "phone-clip-img") {
+                val bmp = decodeBoundedBitmap(imgBytes)
+                mainHandler.post {
+                    clipboardSyncing = false
+                    phoneScreenshotBytes = imgBytes
+                    phoneScreenshotMime = "image/png"
+                    phoneScreenshotBitmap = bmp
+                    clipboardStatusMessage = "Loaded screenshot from phone clipboard (${imgBytes.size / 1024} KB)."
+                }
+            }
+            return
+        }
+        clipboardStatusMessage = textRes.exceptionOrNull()?.message ?: "Phone clipboard is empty."
+    }
+
+    fun copyDraftToPhoneClipboard(text: String = clipboardTextDraft) {
+        val clean = text.take(WifiInputConfig.MAX_CLIPBOARD_TEXT_CHARS)
+        if (clean.isBlank()) {
+            clipboardStatusMessage = "Enter or pull text first."
+            return
+        }
+        if (AndroidClipboardBridge.writeText(ctx, "Deckora", clean)) {
+            appendClipboardHistory(clean, "Phone")
+            clipboardStatusMessage = "Copied to phone clipboard."
+        } else {
+            clipboardStatusMessage = "Could not copy to phone clipboard."
+        }
+    }
+
+    fun sendClipboardTextToTarget(text: String = clipboardTextDraft) {
+        val clean = text.take(WifiInputConfig.MAX_CLIPBOARD_TEXT_CHARS)
+        if (clean.isEmpty()) {
+            clipboardStatusMessage = "Enter text to send first."
+            return
+        }
+        clipboardSyncing = true
+        val hubUrl = ensureWebHubStarted()
+        WebHubClipboardStore.setText(clean, "Phone")
+        AndroidClipboardBridge.writeText(ctx, "Deckora", clean)
+        appendClipboardHistory(clean, "Phone")
+
+        if (clipboardTargetMode == ClipboardTargetMode.WEB_HUB) {
+            clipboardSyncing = false
+            clipboardStatusMessage = "Staged text on Web Hub ($hubUrl) & phone clipboard."
+            return
+        }
+
+        val wifi = client as? WifiInputController
+        val bt = client as? BluetoothHidController
+        val peerConnected = wifi?.isConnected == true
+        val caps = wifi?.peerCapabilities.orEmpty()
+        val btConnected = bt != null && connected
+
+        when (val plan = ClipboardSyncPlanner.planPushText(clean, peerConnected, caps, btConnected, hubUrl)) {
+            is ClipboardPushPlan.SendProtocolClipboard -> {
+                val res = wifi?.sendClipboardSet(
+                    mime = plan.message.mime,
+                    text = plan.message.text,
+                    imageBase64 = plan.message.imageBase64,
+                    sha256 = plan.message.sha256
+                )
+                clipboardSyncing = false
+                clipboardStatusMessage = if (res is SendResult.NotSupported) {
+                    "${res.message} Staged at $hubUrl"
+                } else {
+                    "Synced text to target & Web Hub."
+                }
+            }
+            is ClipboardPushPlan.FallbackTextAndWebHub -> {
+                val res = wifi?.sendText(plan.text)
+                clipboardSyncing = false
+                clipboardStatusMessage = if (res is SendResult.NotSupported) {
+                    "${res.message} Staged at $hubUrl"
+                } else {
+                    "Copied to Phone + Web Hub ($hubUrl) & typed on target."
+                }
+            }
+            is ClipboardPushPlan.FallbackBluetoothText -> {
+                val res = bt?.sendText(plan.text)
+                clipboardSyncing = false
+                clipboardStatusMessage = if (res is SendResult.NotSupported) {
+                    "${res.message} Staged at $hubUrl"
+                } else {
+                    "Typed via Bluetooth HID & staged on Web Hub ($hubUrl)."
+                }
+            }
+            is ClipboardPushPlan.StageWebHubOnly -> {
+                clipboardSyncing = false
+                clipboardStatusMessage = plan.reason
+            }
+        }
+    }
+
+    fun pullClipboardFromTarget() {
+        val hubUrl = ensureWebHubStarted()
+        if (clipboardTargetMode == ClipboardTargetMode.WEB_HUB) {
+            val snap = WebHubClipboardStore.snapshot()
+            if (snap.hasText) {
+                clipboardTextDraft = snap.text
+                appendClipboardHistory(snap.text, snap.source.ifBlank { "Web Hub" }, snap.timestampMs)
+                clipboardStatusMessage = "Loaded text from Web Hub."
+            } else {
+                clipboardStatusMessage = "Open $hubUrl in your browser and paste text to send it here."
+            }
+            return
+        }
+
+        val wifi = client as? WifiInputController
+        val peerConnected = wifi?.isConnected == true
+        val caps = wifi?.peerCapabilities.orEmpty()
+
+        when (val plan = ClipboardSyncPlanner.planPullText(peerConnected, caps, hubUrl)) {
+            is ClipboardPullPlan.RequestProtocol -> {
+                clipboardSyncing = true
+                clipboardStatusMessage = "Pulling clipboard from target..."
+                thread(name = "clipboard-pull") {
+                    try {
+                        val data = wifi!!.pullClipboard(plan.kind)
+                        handleIncomingClipboardData(data)
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            clipboardSyncing = false
+                            clipboardStatusMessage = e.message ?: "Failed to pull clipboard."
+                        }
+                    }
+                }
+            }
+            is ClipboardPullPlan.FallbackToWebHub -> {
+                val snap = WebHubClipboardStore.snapshot()
+                if (snap.hasText && snap.source != "Phone") {
+                    clipboardTextDraft = snap.text
+                    clipboardStatusMessage = "Loaded text from ${snap.source.ifBlank { "Web Hub" }}."
+                } else {
+                    clipboardSyncing = false
+                    clipboardStatusMessage = plan.reason
+                }
+            }
+        }
+    }
+
+    fun setScreenshotSourceMode(mode: String) {
+        _screenshotSourceMode = mode
+    }
+
+    fun setPhoneScreenshotFromUri(uri: Uri) {
+        clipboardSyncing = true
+        clipboardStatusMessage = "Loading phone screenshot..."
+        thread(name = "load-phone-shot") {
+            try {
+                val rawMime = ctx.contentResolver.getType(uri)?.trim()?.lowercase().orEmpty()
+                val mime = if (rawMime == "image/jpeg" || rawMime == "image/jpg") "image/jpeg" else "image/png"
+                val rawBytes = ctx.contentResolver.openInputStream(uri)?.use { inp ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > WebHubClipboardStore.MAX_HTTP_CLIPBOARD_BYTES) {
+                            throw IllegalArgumentException("Image exceeds 8 MB limit.")
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                } ?: ByteArray(0)
+                if (rawBytes.isEmpty()) {
+                    mainHandler.post {
+                        clipboardSyncing = false
+                        clipboardStatusMessage = "Selected image is empty."
+                    }
+                    return@thread
+                }
+                val bmp = decodeBoundedBitmap(rawBytes)
+                mainHandler.post {
+                    clipboardSyncing = false
+                    phoneScreenshotBytes = rawBytes
+                    phoneScreenshotMime = mime
+                    phoneScreenshotBitmap = bmp
+                    clipboardStatusMessage = "Loaded phone screenshot (${rawBytes.size / 1024} KB)."
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    clipboardSyncing = false
+                    clipboardStatusMessage = e.message ?: "Could not read selected image."
+                }
+            }
+        }
+    }
+
+    fun pullLaptopScreenshot() {
+        val hubUrl = ensureWebHubStarted()
+        if (clipboardTargetMode == ClipboardTargetMode.WEB_HUB) {
+            val snap = WebHubClipboardStore.snapshot()
+            if (snap.hasImage) {
+                clipboardSyncing = true
+                val copy = snap.imageBytes.copyOf()
+                thread(name = "hub-shot-load") {
+                    val bmp = decodeBoundedBitmap(copy)
+                    mainHandler.post {
+                        clipboardSyncing = false
+                        laptopScreenshotBytes = copy
+                        laptopScreenshotMime = snap.mime
+                        laptopScreenshotBitmap = bmp
+                        clipboardStatusMessage = "Loaded screenshot from Web Hub (${copy.size / 1024} KB)."
+                    }
+                }
+            } else {
+                clipboardStatusMessage = "Open $hubUrl on your laptop and press Ctrl+V to paste a screenshot."
+            }
+            return
+        }
+
+        val wifi = client as? WifiInputController
+        val peerConnected = wifi?.isConnected == true
+        val caps = wifi?.peerCapabilities.orEmpty()
+
+        when (val plan = ClipboardSyncPlanner.planPullScreenshot("pc", peerConnected, caps, hubUrl)) {
+            is ClipboardPullPlan.RequestProtocol -> {
+                clipboardSyncing = true
+                clipboardStatusMessage = "Pulling screenshot from target..."
+                thread(name = "screenshot-pull") {
+                    try {
+                        val data = wifi!!.pullScreenshot("pc")
+                        handleIncomingClipboardData(data)
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            clipboardSyncing = false
+                            clipboardStatusMessage = e.message ?: "Failed to pull screenshot."
+                        }
+                    }
+                }
+            }
+            is ClipboardPullPlan.FallbackToWebHub -> {
+                val snap = WebHubClipboardStore.snapshot()
+                if (snap.hasImage) {
+                    val copy = snap.imageBytes.copyOf()
+                    thread(name = "hub-shot-fallback") {
+                        val bmp = decodeBoundedBitmap(copy)
+                        mainHandler.post {
+                            clipboardSyncing = false
+                            laptopScreenshotBytes = copy
+                            laptopScreenshotMime = snap.mime
+                            laptopScreenshotBitmap = bmp
+                            clipboardStatusMessage = "Loaded screenshot from Web Hub (${copy.size / 1024} KB)."
+                        }
+                    }
+                } else {
+                    clipboardSyncing = false
+                    clipboardStatusMessage = plan.reason
+                }
+            }
+        }
+    }
+
+    fun triggerPcSnip() {
+        val hubUrl = ensureWebHubStarted()
+        val pc = client as? PcInputCapable
+        if (pc == null) {
+            clipboardStatusMessage = "Connect Wi-Fi Input or Bluetooth HID to trigger Win+Shift+S, or paste via Web Hub ($hubUrl)."
+            return
+        }
+        val res = pc.sendPcKey(PcKey.WIN_SHIFT_S)
+        clipboardStatusMessage = if (res is SendResult.NotSupported) {
+            res.message
+        } else {
+            "Triggered Win+Shift+S on PC. Press Ctrl+V on $hubUrl (or tap Pull Laptop Shot) to receive it."
+        }
+    }
+
+    private data class ScreenshotSelectionSnapshot(
+        val phoneBytes: ByteArray?,
+        val phoneMime: String,
+        val laptopBytes: ByteArray?,
+        val laptopMime: String
+    )
+
+    private fun captureScreenshotSnapshot(): ScreenshotSelectionSnapshot =
+        ScreenshotSelectionSnapshot(
+            phoneBytes = phoneScreenshotBytes,
+            phoneMime = phoneScreenshotMime,
+            laptopBytes = laptopScreenshotBytes,
+            laptopMime = laptopScreenshotMime
+        )
+
+    private fun hasScreenshotForSource(source: String, snapshot: ScreenshotSelectionSnapshot): Boolean =
+        when (source.trim().lowercase()) {
+            "phone", "from phone" -> snapshot.phoneBytes?.isNotEmpty() == true
+            "laptop", "pc", "from laptop" -> snapshot.laptopBytes?.isNotEmpty() == true
+            else -> snapshot.phoneBytes?.isNotEmpty() == true || snapshot.laptopBytes?.isNotEmpty() == true
+        }
+
+    /** Worker-thread only: decodes/scales/combines bitmaps off the UI thread from immutable byte snapshots. */
+    private fun resolveScreenshotBytesAndMime(
+        source: String,
+        snapshot: ScreenshotSelectionSnapshot
+    ): Pair<ByteArray, String>? {
+        val norm = source.trim().lowercase()
+        return when (norm) {
+            "phone", "from phone" -> snapshot.phoneBytes?.takeIf { it.isNotEmpty() }?.let { it to snapshot.phoneMime }
+            "laptop", "pc", "from laptop" -> snapshot.laptopBytes?.takeIf { it.isNotEmpty() }?.let { it to snapshot.laptopMime }
+            else -> {
+                val pBytes = snapshot.phoneBytes?.takeIf { it.isNotEmpty() }
+                val lBytes = snapshot.laptopBytes?.takeIf { it.isNotEmpty() }
+                if (pBytes != null && lBytes != null) {
+                    val pBmp = decodeBoundedBitmap(pBytes, maxDimension = 1440)
+                    val lBmp = decodeBoundedBitmap(lBytes, maxDimension = 1440)
+                    if (pBmp != null && lBmp != null) {
+                        var pScaled: Bitmap? = null
+                        var lScaled: Bitmap? = null
+                        var combined: Bitmap? = null
+                        try {
+                            val targetW = maxOf(pBmp.width, lBmp.width).coerceIn(1, 1440)
+                            val pH = ((pBmp.height.toFloat() / pBmp.width.coerceAtLeast(1)) * targetW).roundToInt().coerceAtLeast(1)
+                            val lH = ((lBmp.height.toFloat() / lBmp.width.coerceAtLeast(1)) * targetW).roundToInt().coerceAtLeast(1)
+                            combined = Bitmap.createBitmap(targetW, pH + lH, Bitmap.Config.ARGB_8888)
+                            val canvas = Canvas(combined)
+                            pScaled = Bitmap.createScaledBitmap(pBmp, targetW, pH, true)
+                            lScaled = Bitmap.createScaledBitmap(lBmp, targetW, lH, true)
+                            canvas.drawBitmap(pScaled, 0f, 0f, null)
+                            canvas.drawBitmap(lScaled, 0f, pH.toFloat(), null)
+                            ClipboardImageCodec.encodePngBytes(combined) to "image/png"
+                        } finally {
+                            if (pScaled != null && pScaled !== pBmp && !pScaled.isRecycled) pScaled.recycle()
+                            if (lScaled != null && lScaled !== lBmp && !lScaled.isRecycled) lScaled.recycle()
+                            if (!pBmp.isRecycled) pBmp.recycle()
+                            if (!lBmp.isRecycled) lBmp.recycle()
+                            if (combined != null && !combined.isRecycled) combined.recycle()
+                        }
+                    } else {
+                        if (pBmp != null && !pBmp.isRecycled) pBmp.recycle()
+                        if (lBmp != null && !lBmp.isRecycled) lBmp.recycle()
+                        pBytes.let { it to snapshot.phoneMime }
+                    }
+                } else {
+                    pBytes?.let { it to snapshot.phoneMime }
+                        ?: lBytes?.let { it to snapshot.laptopMime }
+                }
+            }
+        }
+    }
+
+    fun sendScreenshotToTarget(source: String = screenshotSourceMode) {
+        val snapshot = captureScreenshotSnapshot()
+        if (!hasScreenshotForSource(source, snapshot)) {
+            clipboardStatusMessage = "Select or pull a screenshot first."
+            return
+        }
+        clipboardSyncing = true
+        clipboardStatusMessage = "Syncing screenshot..."
+        val hubUrl = ensureWebHubStarted()
+        thread(name = "screenshot-send") {
+            try {
+                val resolved = resolveScreenshotBytesAndMime(source, snapshot)
+                if (resolved == null || resolved.first.isEmpty()) {
+                    mainHandler.post {
+                        clipboardSyncing = false
+                        clipboardStatusMessage = "Select or pull a screenshot first."
+                    }
+                    return@thread
+                }
+                val (rawBytes, rawMime) = resolved
+                WebHubClipboardStore.setImage(rawBytes, rawMime, "Phone")
+                var wireBytes = rawBytes
+                var wireMime = rawMime
+                if (!ClipboardSyncPlanner.isWithinNdjsonImageLimit(rawBytes.size)) {
+                    val bmp = decodeBoundedBitmap(rawBytes, maxDimension = 1280)
+                    val compressed = bmp?.let {
+                        try {
+                            ClipboardImageCodec.compressBitmapForNdjson(it)
+                        } finally {
+                            if (!it.isRecycled) it.recycle()
+                        }
+                    }
+                    if (compressed != null && compressed.isNotEmpty()) {
+                        wireBytes = compressed
+                        wireMime = "image/jpeg"
+                    }
+                }
+
+                val wifi = client as? WifiInputController
+                val peerConnected = wifi?.isConnected == true
+                val caps = wifi?.peerCapabilities.orEmpty()
+                val plan = ClipboardSyncPlanner.planPushImage(wireBytes, wireMime, peerConnected, caps, hubUrl)
+                val statusMsg = when (plan) {
+                    is ClipboardPushPlan.SendProtocolClipboard -> {
+                        val res = wifi?.sendClipboardSet(
+                            mime = plan.message.mime,
+                            text = plan.message.text,
+                            imageBase64 = plan.message.imageBase64,
+                            sha256 = plan.message.sha256
+                        )
+                        if (res is SendResult.NotSupported) {
+                            "${res.message} Full-res staged on Web Hub ($hubUrl)."
+                        } else {
+                            "Sent screenshot (${wireBytes.size / 1024} KB) to target & staged on Web Hub."
+                        }
+                    }
+                    is ClipboardPushPlan.FallbackTextAndWebHub -> plan.reason
+                    is ClipboardPushPlan.FallbackBluetoothText -> plan.reason
+                    is ClipboardPushPlan.StageWebHubOnly -> plan.reason
+                }
+                mainHandler.post {
+                    clipboardSyncing = false
+                    clipboardStatusMessage = statusMsg
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    clipboardSyncing = false
+                    clipboardStatusMessage = e.message ?: "Failed to sync screenshot."
+                }
+            }
+        }
+    }
+
+    fun copyScreenshotToPhoneClipboard(source: String = screenshotSourceMode) {
+        val snapshot = captureScreenshotSnapshot()
+        if (!hasScreenshotForSource(source, snapshot)) {
+            clipboardStatusMessage = "No screenshot available to copy."
+            return
+        }
+        clipboardSyncing = true
+        thread(name = "copy-shot-phone") {
+            try {
+                val resolved = resolveScreenshotBytesAndMime(source, snapshot)
+                if (resolved == null || resolved.first.isEmpty()) {
+                    mainHandler.post {
+                        clipboardSyncing = false
+                        clipboardStatusMessage = "No screenshot available to copy."
+                    }
+                    return@thread
+                }
+                val (bytes, mime) = resolved
+                val ok = AndroidClipboardBridge.writeImageBytes(ctx, bytes, mime)
+                mainHandler.post {
+                    clipboardSyncing = false
+                    clipboardStatusMessage = if (ok) {
+                        "Copied screenshot to phone clipboard."
+                    } else {
+                        "Could not copy screenshot to phone clipboard."
+                    }
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    clipboardSyncing = false
+                    clipboardStatusMessage = e.message ?: "Could not copy screenshot to phone clipboard."
+                }
+            }
+        }
+    }
+
+    fun saveScreenshot(
+        source: String = screenshotSourceMode,
+        onSafFallbackNeeded: ((ByteArray, String) -> Unit)? = null
+    ) {
+        val snapshot = captureScreenshotSnapshot()
+        if (!hasScreenshotForSource(source, snapshot)) {
+            clipboardStatusMessage = "No screenshot available to save."
+            return
+        }
+        clipboardSyncing = true
+        thread(name = "save-screenshot") {
+            try {
+                val resolved = resolveScreenshotBytesAndMime(source, snapshot)
+                if (resolved == null || resolved.first.isEmpty()) {
+                    mainHandler.post {
+                        clipboardSyncing = false
+                        clipboardStatusMessage = "No screenshot available to save."
+                    }
+                    return@thread
+                }
+                val (bytes, mime) = resolved
+                val res = ScreenshotStorageHelper.saveImageToPictures(
+                    context = ctx,
+                    bytes = bytes,
+                    displayName = "Deckora-${System.currentTimeMillis()}",
+                    mimeType = mime
+                )
+                mainHandler.post {
+                    clipboardSyncing = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && res.isSuccess) {
+                        clipboardStatusMessage = "Saved screenshot to Pictures/Deckora."
+                    } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && onSafFallbackNeeded != null) {
+                        onSafFallbackNeeded(bytes, mime)
+                    } else if (res.isSuccess) {
+                        clipboardStatusMessage = "Saved screenshot to shared cache."
+                    } else if (onSafFallbackNeeded != null) {
+                        onSafFallbackNeeded(bytes, mime)
+                    } else {
+                        clipboardStatusMessage = res.exceptionOrNull()?.message ?: "Could not save screenshot."
+                    }
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    clipboardSyncing = false
+                    clipboardStatusMessage = e.message ?: "Could not save screenshot."
+                }
+            }
+        }
+    }
+
+    fun writeScreenshotToSafUri(uri: Uri, bytes: ByteArray) {
+        clipboardSyncing = true
+        thread(name = "saf-save-shot") {
+            val err = try {
+                ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: throw IllegalStateException("Could not open destination stream.")
+                null
+            } catch (e: Exception) {
+                e.message ?: "Failed to save screenshot."
+            }
+            mainHandler.post {
+                clipboardSyncing = false
+                clipboardStatusMessage = err ?: "Saved screenshot."
+            }
+        }
+    }
+
+    // ---- R4 Fast File Transfer ----
+
+    fun refreshFileTransferTransports() {
+        val btAddr = fileTransferTargetBtAddress.ifBlank { btAddress }
+        val wdState = wifiDirectState
+        thread(name = "refresh-ft-transports") {
+            val snap = FileTransferTransportSelector.inspectSnapshot(
+                context = ctx,
+                wifiDirectState = wdState,
+                btTargetAddress = btAddr
+            )
+            mainHandler.post {
+                transportSnapshot = snap
+            }
+        }
+    }
+
+    fun selectPreferredFileTransport(transport: FileTransportType?) {
+        preferredFileTransport = transport
+        store.preferredFileTransport = transport
+    }
+
+    fun updateFileTransferTargetHost(host: String) {
+        fileTransferTargetHost = host
+    }
+
+    fun updateFileTransferTargetBtAddress(address: String) {
+        fileTransferTargetBtAddress = address
+        refreshFileTransferTransports()
+    }
+
+    fun ensureFileReceiverAndHubRunning() {
+        PcToolsState.refreshLocalIp(ctx)
+        PcWebcamService.startWebHub(ctx)
+        PcWebcamService.startFileReceiver(ctx)
+        refreshFileTransferTransports()
+    }
+
+    private fun queryUriMeta(uri: Uri): Triple<String, Long, String> {
+        var name = "deckora_file"
+        var size = 0L
+        try {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) {
+                        val raw = c.getString(nameIdx)
+                        if (!raw.isNullOrBlank()) name = raw
+                    }
+                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) {
+                        size = c.getLong(sizeIdx).coerceAtLeast(0L)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        val mime = ctx.contentResolver.getType(uri)?.trim().orEmpty().ifEmpty { "application/octet-stream" }
+        return Triple(FileTransferProtocol.sanitizeFileName(name), size, mime)
+    }
+
+    private fun stageUriToOutgoingCache(uri: Uri, fileName: String, mimeType: String): SelectedTransferFile? {
+        val outDir = File(ctx.cacheDir, "shared/outgoing").apply { mkdirs() }
+        val destFile = FileTransferProtocol.uniqueDestinationFile(outDir, fileName)
+        if (!FileTransferProtocol.isPathInsideDir(outDir, destFile)) return null
+        return try {
+            ctx.contentResolver.openInputStream(uri)?.use { inp ->
+                FileOutputStream(destFile).use { fos ->
+                    inp.copyTo(fos, bufferSize = FileTransferProtocol.STREAM_BUFFER_BYTES)
+                }
+            } ?: return null
+            val staged = WebHubFileRegistry.stageFile(
+                file = destFile,
+                baseDir = outDir,
+                fileName = fileName,
+                mimeType = mimeType,
+                isReceived = false
+            )
+            SelectedTransferFile(
+                uri = uri,
+                name = staged.fileName,
+                sizeBytes = staged.sizeBytes,
+                mimeType = staged.mimeType,
+                stagedId = staged.id,
+                cachedFile = destFile
+            )
+        } catch (_: Exception) {
+            destFile.delete()
+            null
+        }
+    }
+
+    fun setSelectedTransferFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) {
+            _selectedTransferFiles = emptyList()
+            fileTransferDetail = ""
+            return
+        }
+        fileTransferDetail = "Staging ${uris.size} file(s)..."
+        PcToolsState.refreshLocalIp(ctx)
+        if (!PcToolsState.webHubRunning) {
+            PcWebcamService.startWebHub(ctx)
+        }
+        thread(name = "stage-transfer-files") {
+            val resolved = mutableListOf<SelectedTransferFile>()
+            uris.forEach { uri ->
+                val (name, _, mime) = queryUriMeta(uri)
+                val staged = stageUriToOutgoingCache(uri, name, mime)
+                if (staged != null) {
+                    resolved.add(staged)
+                }
+            }
+            mainHandler.post {
+                _selectedTransferFiles = resolved
+                fileTransferDetail = if (resolved.isEmpty()) {
+                    "Could not read selected file(s)."
+                } else {
+                    "Ready: ${resolved.size} file(s) staged (Web Hub: ${PcToolsState.filesUrl()})."
+                }
+            }
+        }
+    }
+
+    fun clearSelectedTransferFiles() {
+        _selectedTransferFiles.forEach { item ->
+            if (item.stagedId.isNotEmpty()) {
+                WebHubFileRegistry.remove(item.stagedId)
+            }
+        }
+        _selectedTransferFiles = emptyList()
+        fileTransferDetail = ""
+    }
+
+    fun cancelFileTransfer() {
+        activeFileTransferCancel?.set(true)
+        fileTransferInProgress = false
+        fileTransferProgress = null
+        fileTransferSpeedLabel = ""
+        fileTransferDetail = "Transfer cancelled."
+    }
+
+    fun sendSelectedFiles(
+        targetHostOverride: String = "",
+        btAddressOverride: String = "",
+        onBluetoothOppFallback: ((Intent) -> Unit)? = null
+    ) {
+        val items = selectedTransferFiles
+        if (items.isEmpty()) {
+            fileTransferDetail = "Pick one or more files first."
+            return
+        }
+        if (fileTransferInProgress) return
+
+        val cancelFlag = AtomicBoolean(false)
+        activeFileTransferCancel = cancelFlag
+        fileTransferInProgress = true
+        fileTransferProgress = 0f
+        fileTransferSpeedLabel = ""
+        fileTransferActiveTransport = null
+        fileTransferFallbackNotice = ""
+        fileTransferDetail = "Inspecting local transports..."
+
+        PcToolsState.refreshLocalIp(ctx)
+        if (!PcToolsState.webHubRunning) {
+            PcWebcamService.startWebHub(ctx)
+        }
+
+        val btOverrideClean = btAddressOverride.trim()
+        val effectiveBtAddr = btOverrideClean.ifEmpty {
+            fileTransferTargetBtAddress.trim().ifEmpty { btAddress.trim() }
+        }
+        val explicitHost = targetHostOverride.trim()
+            .ifEmpty { fileTransferTargetHost.trim() }
+            .ifEmpty { if (connectionMode == ConnectionMode.WIFI_INPUT) wifiInputHost.trim() else "" }
+        val wdState = wifiDirectState
+        val pref = preferredFileTransport
+        val wifiController = client as? WifiInputController
+
+        thread(name = "fast-file-send") {
+            try {
+                val snap = FileTransferTransportSelector.inspectSnapshot(
+                    context = ctx,
+                    wifiDirectState = wdState,
+                    btTargetAddress = effectiveBtAddr
+                )
+                mainHandler.post { transportSnapshot = snap }
+
+                val resolvedHost = explicitHost.ifEmpty {
+                    if (snap.wifiDirectConnected) snap.wifiDirectIp else ""
+                }
+                val canNdjsonOffer = wifiController?.isConnected == true &&
+                    wifiController.hasCapability(WifiInputConfig.CAP_FILE_TRANSFER)
+
+                if (resolvedHost.isEmpty() && !canNdjsonOffer && snap.bluetoothPairedTargetAddress.isBlank()) {
+                    mainHandler.post {
+                        fileTransferInProgress = false
+                        fileTransferProgress = null
+                        fileTransferDetail = "Staged on Web Hub (${PcToolsState.filesUrl()}). Enter target phone IP, pair Bluetooth, or open link on PC."
+                    }
+                    return@thread
+                }
+
+                val totalFiles = items.size
+                var sentCount = 0
+                for ((index, item) in items.withIndex()) {
+                    if (cancelFlag.get()) break
+                    val localFile = item.cachedFile?.takeIf { it.isFile }
+                        ?: stageUriToOutgoingCache(item.uri, item.name, item.mimeType)?.cachedFile
+                    if (localFile == null || !localFile.isFile) {
+                        mainHandler.post {
+                            fileTransferDetail = "Skipped unreadable file: ${item.name}"
+                        }
+                        continue
+                    }
+
+                    val result = if (resolvedHost.isNotEmpty() || snap.bluetoothPairedTargetAddress.isNotBlank()) {
+                        FileTransferClient.sendWithFallback(
+                            context = ctx,
+                            snapshot = snap,
+                            preferred = pref,
+                            targetHost = resolvedHost,
+                            tcpPort = FileTransferProtocol.DEFAULT_PORT,
+                            file = localFile,
+                            fileName = item.name,
+                            mimeType = item.mimeType,
+                            cancelled = cancelFlag,
+                            onAttemptFallback = { failedTransport, err ->
+                                mainHandler.post {
+                                    fileTransferFallbackNotice = "${failedTransport.label} failed ($err); trying fallback..."
+                                }
+                            },
+                            onProgress = { prog ->
+                                val overall = ((index + prog.fraction) / totalFiles.toFloat()).coerceIn(0f, 1f)
+                                mainHandler.post {
+                                    fileTransferProgress = overall
+                                    fileTransferSpeedLabel = formatTransferSpeed(prog.speedBytesPerSec)
+                                    fileTransferDetail = "Sending ${item.name} (${index + 1}/$totalFiles) via ${prog.transportLabel}"
+                                }
+                            }
+                        )
+                    } else {
+                        FileTransferResult(
+                            ok = false,
+                            fileName = item.name,
+                            error = "No direct socket host available"
+                        )
+                    }
+
+                    val finalResult = if (!result.ok && !cancelFlag.get() && canNdjsonOffer && wifiController != null) {
+                        sendFileViaWifiInputNdjson(
+                            wifi = wifiController,
+                            file = localFile,
+                            fileName = item.name,
+                            mimeType = item.mimeType,
+                            stagedId = item.stagedId,
+                            fileIndex = index,
+                            totalFiles = totalFiles,
+                            cancelled = cancelFlag
+                        )
+                    } else {
+                        result
+                    }
+
+                    if (finalResult.ok) {
+                        sentCount++
+                        mainHandler.post {
+                            fileTransferActiveTransport = finalResult.usedTransport
+                            fileTransferDetail = "Sent ${item.name} via ${finalResult.usedTransport?.label ?: "Wi-Fi Input"}"
+                        }
+                    } else if (!cancelFlag.get() && onBluetoothOppFallback != null && snap.bluetoothAvailable && snap.bluetoothEnabled) {
+                        val contentUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", localFile)
+                        val oppIntent = FileTransferClient.buildBluetoothOppShareIntent(ctx, contentUri, item.mimeType)
+                        mainHandler.post {
+                            fileTransferFallbackNotice = "Direct transfer failed (${finalResult.error}); opening Bluetooth OPP share."
+                            onBluetoothOppFallback(oppIntent)
+                        }
+                    } else if (!cancelFlag.get()) {
+                        mainHandler.post {
+                            fileTransferDetail = "Failed ${item.name}: ${finalResult.error}. Web Hub fallback: ${PcToolsState.filesUrl()}"
+                        }
+                    }
+                }
+
+                mainHandler.post {
+                    fileTransferInProgress = false
+                    if (!cancelFlag.get() && sentCount == totalFiles) {
+                        fileTransferProgress = 1f
+                        fileTransferDetail = "Sent $sentCount file(s) successfully."
+                    } else if (cancelFlag.get()) {
+                        fileTransferProgress = null
+                        fileTransferDetail = "Transfer cancelled."
+                    }
+                }
+            } finally {
+                if (activeFileTransferCancel === cancelFlag) {
+                    activeFileTransferCancel = null
+                }
+            }
+        }
+    }
+
+    private fun sendFileViaWifiInputNdjson(
+        wifi: WifiInputController,
+        file: File,
+        fileName: String,
+        mimeType: String,
+        stagedId: String,
+        fileIndex: Int,
+        totalFiles: Int,
+        cancelled: AtomicBoolean
+    ): FileTransferResult {
+        val transferId = UUID.randomUUID().toString().replace("-", "").take(12)
+        val totalBytes = file.length()
+        if (totalBytes > 32L * 1024L * 1024L) {
+            return FileTransferResult(
+                ok = false,
+                transferId = transferId,
+                fileName = fileName,
+                error = "File too large for NDJSON relay; use Web Hub /files."
+            )
+        }
+        val sha = FileTransferProtocol.sha256Hex(file)
+        val httpUrl = if (stagedId.isNotEmpty()) "${PcToolsState.webcamUrl()}/download/file?id=$stagedId" else ""
+        val chunkSize = WifiInputConfig.DEFAULT_FILE_CHUNK_SIZE
+        val accept = wifi.awaitFileAccept(transferId, timeoutMs = 5_000L) {
+            wifi.sendFileOffer(
+                WifiInputMessage.FileOffer(
+                    transferId = transferId,
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    sizeBytes = totalBytes,
+                    sha256 = sha,
+                    chunkSize = chunkSize,
+                    httpUrl = httpUrl
+                )
+            )
+        }
+        if (accept == null || !accept.accepted) {
+            return FileTransferResult(
+                ok = false,
+                transferId = transferId,
+                fileName = fileName,
+                error = accept?.reason?.ifBlank { "Peer rejected file offer" } ?: "Peer did not accept file offer"
+            )
+        }
+
+        val buf = ByteArray(chunkSize)
+        var seq = 0
+        var offset = 0L
+        val startNs = System.nanoTime()
+        file.inputStream().use { inp ->
+            while (true) {
+                if (cancelled.get()) {
+                    return FileTransferResult(ok = false, transferId = transferId, fileName = fileName, bytesTransferred = offset, error = "Transfer cancelled")
+                }
+                val n = inp.read(buf)
+                if (n <= 0) break
+                val slice = if (n == buf.size) buf else buf.copyOf(n)
+                val b64 = Base64.getEncoder().encodeToString(slice)
+                val sendRes = wifi.sendFileChunk(
+                    WifiInputMessage.FileChunk(
+                        transferId = transferId,
+                        seq = seq++,
+                        offset = offset,
+                        dataBase64 = b64
+                    )
+                )
+                if (sendRes is SendResult.NotSupported) {
+                    return FileTransferResult(ok = false, transferId = transferId, fileName = fileName, bytesTransferred = offset, error = sendRes.message)
+                }
+                offset += n
+                val elapsedSec = ((System.nanoTime() - startNs).coerceAtLeast(1L)) / 1_000_000_000.0
+                val speed = (offset / elapsedSec).toLong().coerceAtLeast(0L)
+                val frac = if (totalBytes > 0L) (offset.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 1f
+                val overall = ((fileIndex + frac) / totalFiles.toFloat()).coerceIn(0f, 1f)
+                mainHandler.post {
+                    fileTransferProgress = overall
+                    fileTransferSpeedLabel = formatTransferSpeed(speed)
+                    fileTransferDetail = "Sending $fileName (${fileIndex + 1}/$totalFiles) via Wi-Fi Input"
+                }
+            }
+        }
+        wifi.sendFileComplete(WifiInputMessage.FileComplete(transferId = transferId, ok = true, sha256 = sha))
+        val complete = wifi.awaitFileComplete(transferId, timeoutMs = 15_000L)
+        return if (complete?.ok == true) {
+            FileTransferResult(
+                ok = true,
+                transferId = transferId,
+                fileName = fileName,
+                bytesTransferred = offset,
+                sha256 = complete.sha256.ifBlank { sha },
+                usedTransport = FileTransportType.LAN_WIFI
+            )
+        } else {
+            FileTransferResult(
+                ok = false,
+                transferId = transferId,
+                fileName = fileName,
+                bytesTransferred = offset,
+                error = complete?.error?.ifBlank { "Peer did not confirm file completion" } ?: "Timed out waiting for file completion"
+            )
+        }
+    }
+
+    // ---- R5 Settings Invite & Share ----
+
+    fun refreshInviteConnectivity() {
+        isOnlineForInvite = NetworkConnectivityChecker.isInternetAvailable(ctx)
+    }
+
+    fun currentInviteSharePlan(): InviteSharePlan {
+        refreshInviteConnectivity()
+        return InviteSharePlanner.plan(isOnlineForInvite, currentVersion())
+    }
+
+    fun buildOnlineInviteShareIntent(): Intent {
+        val plan = InviteSharePlanner.plan(isInternetAvailable = true, appVersion = currentVersion())
+        return ApkShareHelper.buildOnlineShareIntent(plan.shareMessage)
+    }
+
+    fun buildOpenReleasesIntent(): Intent =
+        ApkShareHelper.buildOpenReleasesIntent()
+
+    fun prepareOfflineApkShare(onIntentReady: (Intent?) -> Unit) {
+        if (preparingOfflineApk) return
+        preparingOfflineApk = true
+        inviteShareStatus = "Preparing Deckora APK for offline transfer..."
+        PcToolsState.refreshLocalIp(ctx)
+        if (!PcToolsState.webHubRunning) {
+            PcWebcamService.startWebHub(ctx)
+        }
+        viewModelScope.launch {
+            val shareIntent = withContext(Dispatchers.IO) {
+                val apkFile = ApkShareHelper.prepareApkForSharing(ctx, currentVersion())
+                if (apkFile != null) {
+                    val uri = ApkShareHelper.getApkContentUri(ctx, apkFile)
+                    ApkShareHelper.buildOfflineShareIntent(ctx, uri, preferBluetooth = true)
+                } else {
+                    null
+                }
+            }
+            preparingOfflineApk = false
+            inviteShareStatus = if (shareIntent != null) {
+                "APK ready for Bluetooth or local HTTP (${PcToolsState.webcamUrl()}/download/deckora.apk)."
+            } else {
+                "Could not export APK; share ${PcToolsState.webcamUrl()}/download/deckora.apk over local Wi-Fi."
+            }
+            onIntentReady(shareIntent)
+        }
+    }
+
     override fun onCleared() {
+        clipboardStoreUnsubscribe?.invoke()
+        clipboardStoreUnsubscribe = null
+        fileRegistryUnsubscribe?.invoke()
+        fileRegistryUnsubscribe = null
+        activeFileTransferCancel?.set(true)
         store.removeForceRotateListener(forceRotatePrefListener)
         if (usbReceiverRegistered) {
             try {
@@ -2300,6 +3658,28 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             !brand.supportsWifi -> "IR mode required" to irOnlyNotice(brand)
             address.trim().isEmpty() -> "Enter the TV address in Settings" to ""
             else -> null
+        }
+
+        fun inferInitialApplianceOption(
+            mode: ConnectionMode,
+            irCategory: ApplianceCategory,
+            wifiInputTarget: WifiInputTarget
+        ): RemoteApplianceOption = when (mode) {
+            ConnectionMode.WIFI -> RemoteApplianceOption.SMART_TV
+            ConnectionMode.WIFI_INPUT -> if (wifiInputTarget == WifiInputTarget.ANDROID) {
+                RemoteApplianceOption.ANDROID_DEVICE
+            } else {
+                RemoteApplianceOption.PC_LAPTOP
+            }
+            ConnectionMode.BLUETOOTH -> RemoteApplianceOption.PC_LAPTOP
+            ConnectionMode.IR -> RemoteApplianceOption.fromIrCategory(irCategory)
+        }
+
+        fun formatTransferSpeed(bytesPerSec: Long): String = when {
+            bytesPerSec <= 0L -> ""
+            bytesPerSec >= 1024L * 1024L -> "%.1f MB/s".format(bytesPerSec / (1024.0 * 1024.0))
+            bytesPerSec >= 1024L -> "${bytesPerSec / 1024L} KB/s"
+            else -> "$bytesPerSec B/s"
         }
     }
 }

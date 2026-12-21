@@ -7,4 +7,12 @@
     <string name="pc_companion_scan_qr">Scan PC QR</string>
     <string name="pc_companion_auto_reconnect">Auto-reconnect on unlock</string>
     <string name="pc_companion_remote_endpoint">Remote Endpoint (wss:// / ws:// / tcp://)</string>
+    <string name="remote_choose_appliance">Choose appliance</string>
+    <string name="remote_enter_fullscreen">Enter full-screen remote</string>
+    <string name="remote_exit_fullscreen">Exit full-screen remote</string>
+    <string name="tools_copy_paste_title">Copy &amp; Paste</string>
+    <string name="tools_file_transfer_title">Fast File Send</string>
+    <string name="settings_invite_share_title">Invite &amp; Share Deckora</string>
+    <string name="settings_invite_online_subtitle">Online · Share or open GitHub Releases</string>
+    <string name="settings_invite_offline_subtitle">Offline · Share app APK locally via Bluetooth</string>
 </resources>

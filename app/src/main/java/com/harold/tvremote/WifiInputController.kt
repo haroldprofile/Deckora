@@ -11,6 +11,9 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -44,6 +47,11 @@ class WifiInputController(
     var onPcApps: ((List<PcAppEntry>) -> Unit)? = null
     var onSpotlightState: ((SpotlightState) -> Unit)? = null
     var onCommandResult: ((WifiInputMessage.CommandResultMsg) -> Unit)? = null
+    var onClipboardData: ((WifiInputMessage.ClipboardData) -> Unit)? = null
+    var onFileOffer: ((WifiInputMessage.FileOffer) -> Unit)? = null
+    var onFileAccept: ((WifiInputMessage.FileAccept) -> Unit)? = null
+    var onFileChunk: ((WifiInputMessage.FileChunk) -> Unit)? = null
+    var onFileComplete: ((WifiInputMessage.FileComplete) -> Unit)? = null
 
     @Volatile
     var activeModifierBits: Int = 0
@@ -55,6 +63,18 @@ class WifiInputController(
     @Volatile
     var connectedHostName: String = ""
         private set
+
+    @Volatile
+    var peerCapabilities: Set<String> = emptySet()
+        private set
+
+    val isConnected: Boolean get() = linked.get()
+
+    fun hasCapability(capability: String): Boolean = capability in peerCapabilities
+
+    private val pendingClipboardWaiters = ConcurrentLinkedQueue<CompletableFuture<WifiInputMessage.ClipboardData>>()
+    private val pendingFileAccepts = ConcurrentHashMap<String, CompletableFuture<WifiInputMessage.FileAccept>>()
+    private val pendingFileCompletes = ConcurrentHashMap<String, CompletableFuture<WifiInputMessage.FileComplete>>()
 
     private val writeExecutor = Executors.newSingleThreadExecutor()
     private val resourceLock = Any()
@@ -231,6 +251,7 @@ class WifiInputController(
                             }
                             connectedHostName = msg.name
                             connectedPlatform = msg.platform
+                            peerCapabilities = msg.capabilities.toSet()
                             linked.set(true)
                             startHeartbeat()
                         }
@@ -326,6 +347,7 @@ class WifiInputController(
                                     }
                                     connectedHostName = msg.name
                                     connectedPlatform = msg.platform
+                                    peerCapabilities = msg.capabilities.toSet()
                                     linked.set(true)
                                     startHeartbeat()
                                 }
@@ -500,6 +522,20 @@ class WifiInputController(
                 )
             )
             is WifiInputMessage.CommandResultMsg -> onCommandResult?.invoke(msg)
+            is WifiInputMessage.ClipboardData -> {
+                pendingClipboardWaiters.poll()?.complete(msg)
+                onClipboardData?.invoke(msg)
+            }
+            is WifiInputMessage.FileOffer -> onFileOffer?.invoke(msg)
+            is WifiInputMessage.FileAccept -> {
+                pendingFileAccepts.remove(msg.transferId)?.complete(msg)
+                onFileAccept?.invoke(msg)
+            }
+            is WifiInputMessage.FileChunk -> onFileChunk?.invoke(msg)
+            is WifiInputMessage.FileComplete -> {
+                pendingFileCompletes.remove(msg.transferId)?.complete(msg)
+                onFileComplete?.invoke(msg)
+            }
             else -> Unit
         }
     }
@@ -702,6 +738,154 @@ class WifiInputController(
         return SendResult.Ok
     }
 
+    // ---- R4 Clipboard, Screenshot & File Transfer Helpers ----
+
+    fun sendClipboardSet(
+        mime: String,
+        text: String = "",
+        imageBase64: String = "",
+        sha256: String = ""
+    ): SendResult {
+        notConnected()?.let { return it }
+        if (imageBase64.length > WifiInputConfig.MAX_CLIPBOARD_IMAGE_BASE64_CHARS) {
+            return SendResult.NotSupported("Image exceeds NDJSON frame limit; use Web Hub /api/clipboard.")
+        }
+        enqueueMessage(
+            WifiInputMessage.ClipboardSet(
+                mime = mime,
+                text = text,
+                imageBase64 = imageBase64,
+                sha256 = sha256
+            )
+        )
+        return SendResult.Ok
+    }
+
+    fun requestClipboard(kind: String = "any"): SendResult {
+        notConnected()?.let { return it }
+        enqueueMessage(WifiInputMessage.ClipboardGet(kind))
+        return SendResult.Ok
+    }
+
+    fun requestScreenshot(source: String = "peer"): SendResult {
+        notConnected()?.let { return it }
+        enqueueMessage(WifiInputMessage.ScreenshotGet(source))
+        return SendResult.Ok
+    }
+
+    fun pullClipboard(kind: String = "any", timeoutMs: Long = 5_000L): WifiInputMessage.ClipboardData {
+        if (!linked.get()) {
+            return WifiInputMessage.ClipboardData(ok = false, error = "Not connected over Wi-Fi Input.")
+        }
+        val caps = peerCapabilities
+        val normKind = kind.trim().lowercase()
+        val supported = when (normKind) {
+            "text" -> WifiInputConfig.CAP_CLIPBOARD_TEXT in caps
+            "image" -> WifiInputConfig.CAP_CLIPBOARD_IMAGE in caps
+            else -> WifiInputConfig.CAP_CLIPBOARD_TEXT in caps || WifiInputConfig.CAP_CLIPBOARD_IMAGE in caps
+        }
+        if (!supported) {
+            return WifiInputMessage.ClipboardData(
+                ok = false,
+                error = "Peer does not advertise clipboard capability; use Web Hub /clipboard."
+            )
+        }
+        val future = CompletableFuture<WifiInputMessage.ClipboardData>()
+        pendingClipboardWaiters.add(future)
+        val res = requestClipboard(kind)
+        if (res is SendResult.NotSupported) {
+            pendingClipboardWaiters.remove(future)
+            return WifiInputMessage.ClipboardData(ok = false, error = res.message)
+        }
+        return try {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            pendingClipboardWaiters.remove(future)
+            WifiInputMessage.ClipboardData(ok = false, error = "Timed out waiting for peer clipboard.")
+        }
+    }
+
+    fun pullScreenshot(source: String = "peer", timeoutMs: Long = 6_000L): WifiInputMessage.ClipboardData {
+        if (!linked.get()) {
+            return WifiInputMessage.ClipboardData(ok = false, error = "Not connected over Wi-Fi Input.")
+        }
+        val caps = peerCapabilities
+        if (WifiInputConfig.CAP_SCREENSHOT_PULL !in caps) {
+            return WifiInputMessage.ClipboardData(
+                ok = false,
+                error = "Peer does not advertise screenshot_pull; use Web Hub /clipboard."
+            )
+        }
+        val future = CompletableFuture<WifiInputMessage.ClipboardData>()
+        pendingClipboardWaiters.add(future)
+        val res = requestScreenshot(source)
+        if (res is SendResult.NotSupported) {
+            pendingClipboardWaiters.remove(future)
+            return WifiInputMessage.ClipboardData(ok = false, error = res.message)
+        }
+        return try {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            pendingClipboardWaiters.remove(future)
+            WifiInputMessage.ClipboardData(ok = false, error = "Timed out waiting for peer screenshot.")
+        }
+    }
+
+    fun sendFileOffer(offer: WifiInputMessage.FileOffer): SendResult {
+        notConnected()?.let { return it }
+        enqueueMessage(offer)
+        return SendResult.Ok
+    }
+
+    fun sendFileAccept(accept: WifiInputMessage.FileAccept): SendResult {
+        notConnected()?.let { return it }
+        enqueueMessage(accept)
+        return SendResult.Ok
+    }
+
+    fun sendFileChunk(chunk: WifiInputMessage.FileChunk): SendResult {
+        notConnected()?.let { return it }
+        enqueueMessage(chunk)
+        return SendResult.Ok
+    }
+
+    fun sendFileComplete(complete: WifiInputMessage.FileComplete): SendResult {
+        notConnected()?.let { return it }
+        enqueueMessage(complete)
+        return SendResult.Ok
+    }
+
+    fun awaitFileAccept(
+        transferId: String,
+        timeoutMs: Long = 5_000L,
+        trigger: () -> SendResult
+    ): WifiInputMessage.FileAccept? {
+        val future = CompletableFuture<WifiInputMessage.FileAccept>()
+        pendingFileAccepts[transferId] = future
+        val sent = trigger()
+        if (sent is SendResult.NotSupported) {
+            pendingFileAccepts.remove(transferId)
+            return null
+        }
+        return try {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            pendingFileAccepts.remove(transferId)
+            null
+        }
+    }
+
+    fun awaitFileComplete(transferId: String, timeoutMs: Long = 15_000L): WifiInputMessage.FileComplete? {
+        val future = CompletableFuture<WifiInputMessage.FileComplete>()
+        pendingFileCompletes[transferId] = future
+        return try {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            pendingFileCompletes.remove(transferId)
+            null
+        }
+    }
+
     override fun launchApp(target: String) =
         SendResult.NotSupported("Wi-Fi Input mode cannot launch TV apps. Use Wi-Fi mode for that.")
 
@@ -712,6 +896,17 @@ class WifiInputController(
         val clientToClose: OkHttpClient?
         synchronized(resourceLock) {
             if (expectedGen != null && connectionGen.get() != expectedGen) return
+            peerCapabilities = emptySet()
+            while (true) {
+                val waiter = pendingClipboardWaiters.poll() ?: break
+                waiter.complete(WifiInputMessage.ClipboardData(ok = false, error = "Disconnected"))
+            }
+            pendingFileAccepts.keys.toList().forEach { key ->
+                pendingFileAccepts.remove(key)?.cancel(false)
+            }
+            pendingFileCompletes.keys.toList().forEach { key ->
+                pendingFileCompletes.remove(key)?.cancel(false)
+            }
             heartbeatExecutor?.shutdownNow()
             heartbeatExecutor = null
             try { writer?.close() } catch (_: Exception) {}

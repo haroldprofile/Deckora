@@ -207,7 +207,7 @@ class R4R7AcceptanceTest {
         val mainSrc = readSource("MainActivity.kt")
         assertTrue(mainSrc.contains("FullScreenMode.KEYBOARD_TOUCHPAD -> FullScreenKeyboardTouchpad(vm)"))
         assertTrue(mainSrc.contains("vm.onAppForegrounded()"))
-        assertEquals(listOf("Remote", "Tools", "Touchpad", "Apps"), appTabs)
+        assertEquals(listOf("Remote", "Touchpad", "Tools", "Apps"), appTabs)
 
         val settingsSrc = readSource("SettingsTab.kt")
         assertTrue(settingsSrc.contains("Harold Trinidad"))

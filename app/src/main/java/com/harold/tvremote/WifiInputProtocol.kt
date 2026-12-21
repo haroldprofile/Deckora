@@ -2,11 +2,13 @@ package com.harold.tvremote
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Base64
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 object WifiInputConfig {
     const val DEFAULT_PORT = 50007
+    const val DEFAULT_FILE_TRANSFER_PORT = 50008
     const val PROTOCOL_VERSION = 1
     const val HEARTBEAT_INTERVAL_MS = 5_000L
     const val CONNECT_TIMEOUT_MS = 4_000
@@ -15,6 +17,16 @@ object WifiInputConfig {
     const val MAX_DELTA = 4096
     const val MAX_INCOMING_CHARS = 262_144
     const val MAX_ARTWORK_BASE64_CHARS = 65_536
+    const val MAX_CLIPBOARD_TEXT_CHARS = 65_536
+    const val MAX_CLIPBOARD_IMAGE_BYTES = 144 * 1024
+    const val MAX_CLIPBOARD_IMAGE_BASE64_CHARS = 196_608
+    const val MAX_FILE_CHUNK_BYTES = 131_072
+    const val DEFAULT_FILE_CHUNK_SIZE = 65_536
+
+    const val CAP_CLIPBOARD_TEXT = "clipboard_text"
+    const val CAP_CLIPBOARD_IMAGE = "clipboard_image"
+    const val CAP_SCREENSHOT_PULL = "screenshot_pull"
+    const val CAP_FILE_TRANSFER = "file_transfer"
 }
 
 enum class WifiInputTransport(val label: String) {
@@ -44,7 +56,8 @@ open class WifiInputMessage {
         val ok: Boolean,
         val name: String = "",
         val platform: String = "",
-        val error: String = ""
+        val error: String = "",
+        val capabilities: List<String> = emptyList()
     ) : WifiInputMessage()
 
     object Ping : WifiInputMessage()
@@ -146,6 +159,63 @@ open class WifiInputMessage {
         val action: String = "",
         val message: String = ""
     ) : WifiInputMessage()
+
+    // ---- R4 Clipboard, Screenshot & File Transfer messages ----
+    data class ClipboardSet(
+        val mime: String,
+        val text: String = "",
+        val imageBase64: String = "",
+        val sha256: String = ""
+    ) : WifiInputMessage()
+
+    data class ClipboardGet(
+        val kind: String = "any"
+    ) : WifiInputMessage()
+
+    data class ScreenshotGet(
+        val source: String = "peer"
+    ) : WifiInputMessage()
+
+    data class ClipboardData(
+        val ok: Boolean,
+        val mime: String = "text/plain",
+        val text: String = "",
+        val imageBase64: String = "",
+        val source: String = "",
+        val timestampMs: Long = 0L,
+        val error: String = ""
+    ) : WifiInputMessage()
+
+    data class FileOffer(
+        val transferId: String,
+        val fileName: String,
+        val mimeType: String = "application/octet-stream",
+        val sizeBytes: Long,
+        val sha256: String = "",
+        val chunkSize: Int = WifiInputConfig.DEFAULT_FILE_CHUNK_SIZE,
+        val httpUrl: String = ""
+    ) : WifiInputMessage()
+
+    data class FileAccept(
+        val transferId: String,
+        val accepted: Boolean,
+        val streamPort: Int = WifiInputConfig.DEFAULT_FILE_TRANSFER_PORT,
+        val reason: String = ""
+    ) : WifiInputMessage()
+
+    data class FileChunk(
+        val transferId: String,
+        val seq: Int,
+        val offset: Long,
+        val dataBase64: String
+    ) : WifiInputMessage()
+
+    data class FileComplete(
+        val transferId: String,
+        val ok: Boolean,
+        val sha256: String = "",
+        val error: String = ""
+    ) : WifiInputMessage()
 }
 
 object WifiInputProtocol {
@@ -156,6 +226,53 @@ object WifiInputProtocol {
         "lock", "sleep", "restart", "shutdown", "cancel_shutdown"
     )
     private val VALID_PLAYBACK_STATUS = setOf("playing", "paused", "stopped")
+    private val VALID_CLIPBOARD_MIMES = setOf("text/plain", "image/jpeg", "image/png")
+    private val VALID_CLIPBOARD_KINDS = setOf("text", "image", "any")
+    private val VALID_SCREENSHOT_SOURCES = setOf("pc", "phone", "peer", "any")
+
+    fun sanitizeFileName(raw: String?): String {
+        val base = raw.orEmpty()
+            .replace('\\', '/')
+            .substringAfterLast('/')
+            .replace("\u0000", "")
+            .trim()
+        val cleaned = buildString(base.length) {
+            for (ch in base) {
+                if (ch.code < 32 || ch in "<>:\"/\\|?*") {
+                    append('_')
+                } else {
+                    append(ch)
+                }
+            }
+        }.trim('.', ' ')
+        return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "deckora_file" else cleaned.take(180)
+    }
+
+    private fun cleanBase64(raw: String?): String =
+        raw.orEmpty().replace("\r", "").replace("\n", "").trim()
+
+    private fun decodeBoundedBase64(raw: String?, maxDecodedBytes: Int): ByteArray? {
+        val clean = cleanBase64(raw)
+        if (clean.isEmpty()) return ByteArray(0)
+        val maxChars = ((maxDecodedBytes + 2) / 3) * 4 + 16
+        if (clean.length > maxChars) return null
+        return try {
+            val decoded = Base64.getDecoder().decode(clean)
+            if (decoded.size > maxDecodedBytes) null else decoded
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun normalizeClipboardKind(raw: String?): String {
+        val k = raw?.trim()?.lowercase().orEmpty()
+        return if (k in VALID_CLIPBOARD_KINDS) k else "any"
+    }
+
+    private fun normalizeScreenshotSource(raw: String?): String {
+        val s = raw?.trim()?.lowercase().orEmpty()
+        return if (s in VALID_SCREENSHOT_SOURCES) s else "peer"
+    }
 
     private fun clampDelta(v: Int): Int = v.coerceIn(-WifiInputConfig.MAX_DELTA, WifiInputConfig.MAX_DELTA)
 
@@ -205,6 +322,17 @@ object WifiInputProtocol {
                     .put("name", message.name)
                     .put("platform", message.platform)
                     .put("error", message.error)
+                if (message.capabilities.isNotEmpty()) {
+                    val arr = JSONArray()
+                    message.capabilities
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                        .forEach { arr.put(it) }
+                    if (arr.length() > 0) {
+                        obj.put("capabilities", arr)
+                    }
+                }
             }
             WifiInputMessage.Ping -> obj.put("type", "ping")
             WifiInputMessage.Pong -> obj.put("type", "pong")
@@ -373,6 +501,76 @@ object WifiInputProtocol {
                     .put("action", message.action)
                     .put("message", message.message)
             }
+            is WifiInputMessage.ClipboardSet -> {
+                val mime = message.mime.trim().lowercase().let {
+                    if (it in VALID_CLIPBOARD_MIMES) it else "text/plain"
+                }
+                val cleanImg = cleanBase64(message.imageBase64)
+                val boundedImg = if (cleanImg.length <= WifiInputConfig.MAX_CLIPBOARD_IMAGE_BASE64_CHARS) cleanImg else ""
+                obj.put("type", "clipboard_set")
+                    .put("mime", mime)
+                    .put("text", message.text.take(WifiInputConfig.MAX_CLIPBOARD_TEXT_CHARS))
+                    .put("imageBase64", boundedImg)
+                    .put("sha256", message.sha256.trim())
+            }
+            is WifiInputMessage.ClipboardGet -> {
+                obj.put("type", "clipboard_get")
+                    .put("kind", normalizeClipboardKind(message.kind))
+            }
+            is WifiInputMessage.ScreenshotGet -> {
+                obj.put("type", "screenshot_get")
+                    .put("source", normalizeScreenshotSource(message.source))
+            }
+            is WifiInputMessage.ClipboardData -> {
+                val mime = message.mime.trim().lowercase().ifEmpty { "text/plain" }
+                val cleanImg = cleanBase64(message.imageBase64)
+                val boundedImg = if (cleanImg.length <= WifiInputConfig.MAX_CLIPBOARD_IMAGE_BASE64_CHARS) cleanImg else ""
+                obj.put("type", "clipboard_data")
+                    .put("ok", message.ok)
+                    .put("mime", mime)
+                    .put("text", message.text.take(WifiInputConfig.MAX_CLIPBOARD_TEXT_CHARS))
+                    .put("imageBase64", boundedImg)
+                    .put("source", message.source.trim())
+                    .put("timestampMs", message.timestampMs.coerceAtLeast(0L))
+                    .put("error", message.error)
+            }
+            is WifiInputMessage.FileOffer -> {
+                obj.put("type", "file_offer")
+                    .put("transferId", message.transferId.trim())
+                    .put("fileName", sanitizeFileName(message.fileName))
+                    .put("mimeType", message.mimeType.trim().ifEmpty { "application/octet-stream" })
+                    .put("sizeBytes", message.sizeBytes.coerceAtLeast(0L))
+                    .put("sha256", message.sha256.trim())
+                    .put("chunkSize", message.chunkSize.coerceIn(1, WifiInputConfig.MAX_FILE_CHUNK_BYTES))
+                    .put("httpUrl", message.httpUrl.trim())
+            }
+            is WifiInputMessage.FileAccept -> {
+                val safePort = if (message.accepted) {
+                    message.streamPort.coerceIn(1, 65535)
+                } else {
+                    message.streamPort.coerceIn(0, 65535)
+                }
+                obj.put("type", "file_accept")
+                    .put("transferId", message.transferId.trim())
+                    .put("accepted", message.accepted)
+                    .put("streamPort", safePort)
+                    .put("reason", message.reason)
+            }
+            is WifiInputMessage.FileChunk -> {
+                val cleanData = cleanBase64(message.dataBase64)
+                obj.put("type", "file_chunk")
+                    .put("transferId", message.transferId.trim())
+                    .put("seq", message.seq.coerceAtLeast(0))
+                    .put("offset", message.offset.coerceAtLeast(0L))
+                    .put("dataBase64", cleanData)
+            }
+            is WifiInputMessage.FileComplete -> {
+                obj.put("type", "file_complete")
+                    .put("transferId", message.transferId.trim())
+                    .put("ok", message.ok)
+                    .put("sha256", message.sha256.trim())
+                    .put("error", message.error)
+            }
         }
         return obj.toString()
     }
@@ -391,12 +589,28 @@ object WifiInputProtocol {
                     target = WifiInputTarget.fromWireName(obj.optString("target", "pc")),
                     pin = obj.optString("pin", "")
                 )
-                "hello_ack" -> WifiInputMessage.HelloAck(
-                    ok = obj.optBoolean("ok", false),
-                    name = obj.optString("name", ""),
-                    platform = obj.optString("platform", ""),
-                    error = obj.optString("error", "")
-                )
+                "hello_ack" -> {
+                    val capsArr = obj.optJSONArray("capabilities")
+                    val caps = if (capsArr != null) {
+                        val list = mutableListOf<String>()
+                        for (i in 0 until capsArr.length()) {
+                            val cap = capsArr.optString(i, "").trim()
+                            if (cap.isNotEmpty() && cap !in list) {
+                                list.add(cap)
+                            }
+                        }
+                        list
+                    } else {
+                        emptyList()
+                    }
+                    WifiInputMessage.HelloAck(
+                        ok = obj.optBoolean("ok", false),
+                        name = obj.optString("name", ""),
+                        platform = obj.optString("platform", ""),
+                        error = obj.optString("error", ""),
+                        capabilities = caps
+                    )
+                }
                 "ping" -> WifiInputMessage.Ping
                 "pong" -> WifiInputMessage.Pong
                 "key" -> {
@@ -587,6 +801,107 @@ object WifiInputProtocol {
                     action = obj.optString("action", ""),
                     message = obj.optString("message", "")
                 )
+                "clipboard_set" -> {
+                    val mime = obj.optString("mime", "").trim().lowercase()
+                    if (mime !in VALID_CLIPBOARD_MIMES) return null
+                    val text = obj.optString("text", "")
+                    if (text.length > WifiInputConfig.MAX_CLIPBOARD_TEXT_CHARS) return null
+                    val cleanImg = cleanBase64(obj.optString("imageBase64", ""))
+                    if (cleanImg.length > WifiInputConfig.MAX_CLIPBOARD_IMAGE_BASE64_CHARS) return null
+                    if (cleanImg.isNotEmpty() && decodeBoundedBase64(cleanImg, WifiInputConfig.MAX_CLIPBOARD_IMAGE_BYTES) == null) {
+                        return null
+                    }
+                    WifiInputMessage.ClipboardSet(
+                        mime = mime,
+                        text = text,
+                        imageBase64 = cleanImg,
+                        sha256 = obj.optString("sha256", "").trim()
+                    )
+                }
+                "clipboard_get" -> WifiInputMessage.ClipboardGet(
+                    kind = normalizeClipboardKind(obj.optString("kind", "any"))
+                )
+                "screenshot_get" -> WifiInputMessage.ScreenshotGet(
+                    source = normalizeScreenshotSource(obj.optString("source", "peer"))
+                )
+                "clipboard_data" -> {
+                    val ok = obj.optBoolean("ok", false)
+                    val mime = obj.optString("mime", "text/plain").trim().lowercase().ifEmpty { "text/plain" }
+                    val text = obj.optString("text", "")
+                    if (text.length > WifiInputConfig.MAX_CLIPBOARD_TEXT_CHARS) return null
+                    val cleanImg = cleanBase64(obj.optString("imageBase64", ""))
+                    if (cleanImg.length > WifiInputConfig.MAX_CLIPBOARD_IMAGE_BASE64_CHARS) return null
+                    if (cleanImg.isNotEmpty() && decodeBoundedBase64(cleanImg, WifiInputConfig.MAX_CLIPBOARD_IMAGE_BYTES) == null) {
+                        return null
+                    }
+                    WifiInputMessage.ClipboardData(
+                        ok = ok,
+                        mime = mime,
+                        text = text,
+                        imageBase64 = cleanImg,
+                        source = obj.optString("source", "").trim(),
+                        timestampMs = obj.optLong("timestampMs", 0L).coerceAtLeast(0L),
+                        error = obj.optString("error", "")
+                    )
+                }
+                "file_offer" -> {
+                    val transferId = obj.optString("transferId", "").trim()
+                    if (transferId.isEmpty()) return null
+                    val rawName = obj.optString("fileName", "").trim()
+                    if (rawName.isEmpty()) return null
+                    val sizeBytes = obj.optLong("sizeBytes", -1L)
+                    if (sizeBytes < 0L) return null
+                    val chunkSize = obj.optInt("chunkSize", WifiInputConfig.DEFAULT_FILE_CHUNK_SIZE)
+                        .coerceIn(1, WifiInputConfig.MAX_FILE_CHUNK_BYTES)
+                    WifiInputMessage.FileOffer(
+                        transferId = transferId,
+                        fileName = sanitizeFileName(rawName),
+                        mimeType = obj.optString("mimeType", "application/octet-stream").trim().ifEmpty { "application/octet-stream" },
+                        sizeBytes = sizeBytes,
+                        sha256 = obj.optString("sha256", "").trim(),
+                        chunkSize = chunkSize,
+                        httpUrl = obj.optString("httpUrl", "").trim()
+                    )
+                }
+                "file_accept" -> {
+                    val transferId = obj.optString("transferId", "").trim()
+                    if (transferId.isEmpty()) return null
+                    val accepted = obj.optBoolean("accepted", false)
+                    val rawPort = obj.optInt("streamPort", WifiInputConfig.DEFAULT_FILE_TRANSFER_PORT)
+                    val safePort = if (accepted) rawPort.coerceIn(1, 65535) else rawPort.coerceIn(0, 65535)
+                    WifiInputMessage.FileAccept(
+                        transferId = transferId,
+                        accepted = accepted,
+                        streamPort = safePort,
+                        reason = obj.optString("reason", "")
+                    )
+                }
+                "file_chunk" -> {
+                    val transferId = obj.optString("transferId", "").trim()
+                    if (transferId.isEmpty()) return null
+                    val seq = obj.optInt("seq", -1)
+                    val offset = obj.optLong("offset", -1L)
+                    if (seq < 0 || offset < 0L) return null
+                    val cleanData = cleanBase64(obj.optString("dataBase64", ""))
+                    if (cleanData.isEmpty()) return null
+                    if (decodeBoundedBase64(cleanData, WifiInputConfig.MAX_FILE_CHUNK_BYTES) == null) return null
+                    WifiInputMessage.FileChunk(
+                        transferId = transferId,
+                        seq = seq,
+                        offset = offset,
+                        dataBase64 = cleanData
+                    )
+                }
+                "file_complete" -> {
+                    val transferId = obj.optString("transferId", "").trim()
+                    if (transferId.isEmpty()) return null
+                    WifiInputMessage.FileComplete(
+                        transferId = transferId,
+                        ok = obj.optBoolean("ok", false),
+                        sha256 = obj.optString("sha256", "").trim(),
+                        error = obj.optString("error", "")
+                    )
+                }
                 else -> null
             }
         } catch (_: Exception) {

@@ -1,13 +1,22 @@
 package com.harold.tvremote
 
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.net.URLDecoder
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
@@ -33,7 +42,11 @@ class MjpegHttpServer(
     private val onCompanionZipBytes: (() -> ByteArray?)? = null,
     private val onCommandParams: ((String, Map<String, String>) -> String?)? = null,
     private val accessController: HubAccessController? = null,
-    private val audioStreamer: WebcamAudioStreamer? = null
+    private val audioStreamer: WebcamAudioStreamer? = null,
+    private val clipboardStore: WebHubClipboardStore? = WebHubClipboardStore,
+    private val fileRegistry: WebHubFileRegistry? = WebHubFileRegistry,
+    private val uploadDirProvider: (() -> File)? = null,
+    private val apkFileProvider: (() -> File?)? = null
 ) {
     private data class FramePacket(val seq: Long, val jpeg: ByteArray)
 
@@ -41,6 +54,9 @@ class MjpegHttpServer(
         const val DEFAULT_PORT = 8080
         const val BOUNDARY = "frame"
         const val MAX_CONCURRENT_CLIENTS = 16
+        const val MAX_HEADER_BYTES = 16 * 1024
+        const val MAX_UPLOAD_HTTP_BYTES = 512L * 1024L * 1024L
+        const val STREAM_CHUNK_BYTES = 32 * 1024
         private val CRLF_BYTES = "\r\n".toByteArray(Charsets.US_ASCII)
 
         internal fun parseQueryParams(path: String): Map<String, String> {
@@ -140,6 +156,8 @@ code{background:var(--pill-bg);border:1px solid var(--glass-border);padding:2px 
   <button id="btnRec" onclick="toggleRecord()">Record stream</button>
   <button onclick="goFs()">Fullscreen</button>
   <a class="btn" href="/snapshot" download="tvremote-snapshot.jpg">Save snapshot</a>
+  <a class="btn" href="/clipboard">Copy &amp; Paste Bridge</a>
+  <a class="btn" href="/files">Fast File Share</a>
   <a class="btn" href="/download/webcam.bat" download="TvRemote-Webcam.bat" style="border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)">Download 1-Click Virtual Webcam (.bat)</a>
   <a class="btn" href="/download/speaker.bat" download="TvRemote-Speaker.bat" style="border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)">Download 1-Click PC Speaker (.bat)</a>
   <a class="btn" href="/download/pc-companion.zip" download="pc-companion.zip" style="border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)">Download PC Companion Bundle (.zip)</a>
@@ -329,6 +347,181 @@ setInterval(async () => {
 <div style="background:#1e293b;padding:24px 32px;border-radius:16px;text-align:center"><h2>Access Blocked</h2><p style="color:#94a3b8">The host phone blocked this device.</p></div>
 </body></html>"""
 
+        fun clipboardHtml(): String =
+            """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deckora Copy &amp; Paste Bridge</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--elev:#263349;--text:#f1f5f9;--muted:#94a3b8;--accent:#22d3ee;--border:#334155}
+@media (prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--elev:#eff4f9;--text:#0f172a;--muted:#475569;--accent:#0e7490;--border:#cbd5e1}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:20px;display:flex;flex-direction:column;align-items:center;gap:16px}
+.card{width:100%;max-width:760px;background:var(--card);border:1px solid var(--border);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:12px}
+h1,h2{margin:0}
+h1{font-size:18px}
+h2{font-size:15px}
+p{margin:0;font-size:13px;color:var(--muted)}
+textarea{width:100%;min-height:110px;border-radius:12px;border:1px solid var(--border);background:var(--elev);color:var(--text);padding:12px;font:inherit}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button,a.btn{padding:10px 14px;border-radius:12px;border:1px solid var(--border);background:var(--elev);color:var(--text);font-weight:600;font-size:13px;cursor:pointer;text-decoration:none}
+button.primary{background:var(--accent);color:#0f172a;border-color:var(--accent)}
+.paste-zone{border:2px dashed var(--accent);border-radius:14px;padding:18px;text-align:center;background:var(--elev);font-size:13px}
+img{max-width:100%;max-height:360px;border-radius:12px;border:1px solid var(--border);display:none}
+#status{font-size:12px;color:var(--accent)}
+</style></head>
+<body>
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <h1>Deckora Copy &amp; Paste Bridge</h1>
+    <div class="row"><a class="btn" href="/">Hub</a><a class="btn" href="/files">Files</a></div>
+  </div>
+  <p>Sync text and screenshots with your phone without installing any desktop app.</p>
+  <div id="status">Ready</div>
+</div>
+<div class="card">
+  <h2>Text Sync</h2>
+  <textarea id="clipText" placeholder="Type or paste text to send to phone..."></textarea>
+  <div class="row">
+    <button class="primary" onclick="sendText()">Send Text to Phone</button>
+    <button onclick="pullClip()">Refresh from Phone</button>
+    <button onclick="copyText()">Copy to PC Clipboard</button>
+  </div>
+</div>
+<div class="card">
+  <h2>Screenshot &amp; Image Paste (Ctrl+V here)</h2>
+  <div class="paste-zone" tabindex="0" id="pasteZone">Click here and press <strong>Ctrl+V</strong> to paste a laptop screenshot, or choose an image below.</div>
+  <div class="row">
+    <input type="file" id="imgPicker" accept="image/*" />
+    <button class="primary" onclick="uploadPickedImage()">Send Selected Image</button>
+  </div>
+  <img id="previewImg" alt="Synced screenshot preview" />
+</div>
+<script>
+const statusEl = document.getElementById('status');
+async function sendText(){
+  const txt = document.getElementById('clipText').value;
+  const r = await fetch('/api/clipboard', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mime:'text/plain', text: txt, source:'Laptop Browser'})});
+  statusEl.textContent = r.ok ? 'Sent text to phone!' : ('Error: ' + r.status);
+}
+async function copyText(){
+  try { await navigator.clipboard.writeText(document.getElementById('clipText').value); statusEl.textContent='Copied to PC clipboard.'; }
+  catch(e){ statusEl.textContent='Select text and press Ctrl+C.'; }
+}
+async function sendImageBlob(blob){
+  statusEl.textContent = 'Sending screenshot...';
+  const r = await fetch('/api/clipboard', {method:'POST', headers:{'Content-Type': blob.type || 'image/png'}, body: blob});
+  statusEl.textContent = r.ok ? 'Screenshot sent to phone!' : ('Upload failed: ' + r.status);
+  if(r.ok) pullClip();
+}
+function uploadPickedImage(){
+  const f = document.getElementById('imgPicker').files[0];
+  if(f) sendImageBlob(f);
+}
+document.addEventListener('paste', (e) => {
+  const items = e.clipboardData && e.clipboardData.items ? e.clipboardData.items : [];
+  for(const item of items){
+    if(item.type && item.type.startsWith('image/')){
+      e.preventDefault();
+      const blob = item.getAsFile();
+      if(blob) sendImageBlob(blob);
+      return;
+    }
+  }
+});
+let lastVer = -1;
+async function pullClip(){
+  try{
+    const r = await fetch('/api/clipboard');
+    if(!r.ok) return;
+    const d = await r.json();
+    if(d.version === lastVer) return;
+    lastVer = d.version;
+    if(d.mime === 'text/plain' && d.text){
+      document.getElementById('clipText').value = d.text;
+    }
+    const img = document.getElementById('previewImg');
+    if(d.mime && d.mime.startsWith('image/') && d.imageBase64){
+      img.src = 'data:' + d.mime + ';base64,' + d.imageBase64;
+      img.style.display = 'block';
+    }
+  }catch(_){}
+}
+pullClip(); setInterval(pullClip, 2000);
+</script>
+</body></html>"""
+
+        fun filesHtml(files: List<StagedSharedFile>, hasApk: Boolean): String {
+            val rows = if (files.isEmpty()) {
+                "<p>No files staged yet. Pick files inside Deckora -> Tools -> Fast File Send, or upload from this browser below.</p>"
+            } else {
+                files.joinToString("") { f ->
+                    val sizeKb = (f.sizeBytes / 1024L).coerceAtLeast(1L)
+                    val tag = if (f.isReceived) "Uploaded" else "Shared"
+                    "<div class='file-row'><div><strong>${escapeHtml(f.fileName)}</strong> <span class='pill'>$tag · $sizeKb KB</span></div>" +
+                        "<a class='btn primary' href='/download/file?id=${escapeHtml(f.id)}' download='${escapeHtml(f.fileName)}'>Download</a></div>"
+                }
+            }
+            val apkBtn = if (hasApk) {
+                "<a class='btn primary' href='/download/deckora.apk' download='Deckora.apk'>Download Deckora APK (Offline)</a>"
+            } else ""
+            return """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deckora Fast File Share</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--elev:#263349;--text:#f1f5f9;--muted:#94a3b8;--accent:#22d3ee;--border:#334155}
+@media (prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--elev:#eff4f9;--text:#0f172a;--muted:#475569;--accent:#0e7490;--border:#cbd5e1}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:20px;display:flex;flex-direction:column;align-items:center;gap:16px}
+.card{width:100%;max-width:760px;background:var(--card);border:1px solid var(--border);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:12px}
+h1,h2{margin:0}
+h1{font-size:18px}
+h2{font-size:15px}
+p{margin:0;font-size:13px;color:var(--muted)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.file-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--elev);border:1px solid var(--border)}
+.pill{font-size:11px;color:var(--muted);margin-left:6px}
+button,a.btn{padding:10px 14px;border-radius:12px;border:1px solid var(--border);background:var(--elev);color:var(--text);font-weight:600;font-size:13px;cursor:pointer;text-decoration:none}
+button.primary,a.btn.primary{background:var(--accent);color:#0f172a;border-color:var(--accent)}
+#status{font-size:12px;color:var(--accent)}
+</style></head>
+<body>
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <h1>Deckora Fast File Share</h1>
+    <div class="row"><a class="btn" href="/">Hub</a><a class="btn" href="/clipboard">Clipboard</a>$apkBtn</div>
+  </div>
+  <p>Direct high-speed local Wi-Fi / Hotspot / Wi-Fi Direct HTTP transfer.</p>
+</div>
+<div class="card">
+  <h2>Available Files</h2>
+  $rows
+</div>
+<div class="card">
+  <h2>Send File to Phone</h2>
+  <div class="row">
+    <input type="file" id="upFile" />
+    <button class="primary" onclick="uploadFile()">Upload to Phone</button>
+  </div>
+  <div id="status"></div>
+</div>
+<script>
+async function uploadFile(){
+  const f = document.getElementById('upFile').files[0];
+  if(!f) return;
+  const st = document.getElementById('status');
+  st.textContent = 'Uploading ' + f.name + '...';
+  const r = await fetch('/api/upload?filename=' + encodeURIComponent(f.name), {
+    method: 'POST',
+    headers: {'Content-Type': f.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name)},
+    body: f
+  });
+  st.textContent = r.ok ? ('Uploaded ' + f.name + '!') : ('Upload failed: ' + r.status);
+  if(r.ok) setTimeout(() => location.reload(), 600);
+}
+</script>
+</body></html>"""
+        }
+
         private fun escapeHtml(raw: String): String =
             raw.replace("&", "&amp;")
                 .replace("<", "&lt;")
@@ -380,6 +573,8 @@ a.btn.primary{border-color:#22a99a;background:var(--accent-bg);color:var(--accen
   </ol>
   <div class="actions">
     <a class="btn primary" href="/">Open Phone Webcam Hub</a>
+    <a class="btn" href="/clipboard">Copy &amp; Paste Bridge</a>
+    <a class="btn" href="/files">File Share &amp; APK</a>
     <a class="btn" href="/download/pc-companion.zip" download="pc-companion.zip" style="border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)">Download PC Companion Bundle (.zip)</a>
     <a class="btn" href="/download/webcam.bat" download="TvRemote-Webcam.bat">Download Virtual Webcam (.bat)</a>
     <a class="btn" href="/download/speaker.bat" download="TvRemote-Speaker.bat">Download PC Speaker (.bat)</a>
@@ -660,24 +855,72 @@ setInterval(refreshStatus, 3000);
         onViewersChanged?.invoke(0)
     }
 
+    private data class ParsedHttpRequest(
+        val method: String,
+        val path: String,
+        val headers: Map<String, String>
+    )
+
+    private fun readHttpRequest(inp: BufferedInputStream): ParsedHttpRequest? {
+        val headerBuf = ByteArrayOutputStream()
+        var matched = 0
+        while (headerBuf.size() < MAX_HEADER_BYTES) {
+            val b = inp.read()
+            if (b == -1) return null
+            headerBuf.write(b)
+            matched = when {
+                b == '\r'.code && (matched == 0 || matched == 2) -> matched + 1
+                b == '\n'.code && (matched == 1 || matched == 3) -> matched + 1
+                b == '\n'.code && matched == 0 -> 4
+                else -> 0
+            }
+            if (matched == 4) break
+        }
+        val raw = headerBuf.toString(Charsets.ISO_8859_1.name())
+        val lines = raw.split(Regex("\r?\n"))
+        val requestLine = lines.firstOrNull { it.isNotBlank() } ?: return null
+        val parts = requestLine.trim().split(" ")
+        val method = parts.getOrNull(0)?.uppercase() ?: return null
+        val path = parts.getOrNull(1) ?: "/"
+        val headers = linkedMapOf<String, String>()
+        for (i in 1 until lines.size) {
+            val line = lines[i]
+            if (line.isBlank()) break
+            val colon = line.indexOf(':')
+            if (colon > 0) {
+                val key = line.substring(0, colon).trim().lowercase()
+                val value = line.substring(colon + 1).trim()
+                headers[key] = value
+            }
+        }
+        return ParsedHttpRequest(method = method, path = path, headers = headers)
+    }
+
     private fun handleClient(socket: Socket) {
         try {
             socket.soTimeout = 10_000
             val clientIp = socket.inetAddress?.hostAddress.orEmpty().ifBlank { "unknown" }
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-            val requestLine = reader.readLine() ?: return
-            val path = requestLine.split(" ").getOrNull(1) ?: "/"
-            var userAgent: String? = null
-            while (true) {
-                val line = reader.readLine()
-                if (line.isNullOrEmpty()) break
-                if (line.startsWith("User-Agent:", ignoreCase = true)) {
-                    userAgent = line.substringAfter(":").trim()
-                }
-            }
+            val inp = BufferedInputStream(socket.getInputStream(), STREAM_CHUNK_BYTES)
+            val req = readHttpRequest(inp) ?: return
+            val method = req.method
+            val path = req.path
+            val cleanPath = path.substringBefore("?")
+            val userAgent = req.headers["user-agent"]
             val out = socket.getOutputStream()
-            val ac = accessController
 
+            val rawContentLength = req.headers["content-length"]
+            val contentLength: Long? = if (rawContentLength != null) {
+                val parsed = rawContentLength.toLongOrNull()
+                if (parsed == null || parsed < 0L) {
+                    sendError(out, 400, "Bad Request", "{\"error\":\"Invalid Content-Length\"}")
+                    return
+                }
+                parsed
+            } else {
+                null
+            }
+
+            val ac = accessController
             if (ac != null) {
                 when {
                     path.startsWith("/api/auth-status") -> {
@@ -703,8 +946,11 @@ setInterval(refreshStatus, 3000);
                 }
 
                 val perm = ac.touchClient(clientIp, userAgent)
+                val isHtmlRoute = cleanPath == "/" ||
+                    cleanPath == "/pair" || cleanPath.startsWith("/pair/") ||
+                    cleanPath == "/clipboard" || cleanPath == "/files"
                 if (perm == ClientPermission.BLOCKED) {
-                    if (path == "/" || path.startsWith("/pair")) {
+                    if (isHtmlRoute) {
                         sendRawHtml(out, 403, "Forbidden", accessBlockedHtml())
                     } else {
                         sendError(out, 403, "Forbidden", "{\"error\":\"Blocked\"}")
@@ -712,7 +958,7 @@ setInterval(refreshStatus, 3000);
                     return
                 }
                 if (perm == ClientPermission.PENDING) {
-                    if (path == "/" || path.startsWith("/pair")) {
+                    if (isHtmlRoute) {
                         sendRawHtml(out, 200, "OK", accessGateHtml(clientIp))
                     } else {
                         sendError(out, 403, "Forbidden", "{\"error\":\"Access required\"}")
@@ -727,7 +973,87 @@ setInterval(refreshStatus, 3000);
                 path.startsWith("/snapshot") || path.startsWith("/shot.jpg") -> sendSnapshot(out)
                 path.startsWith("/download/webcam.bat") -> sendWebcamBat(out)
                 path.startsWith("/download/speaker.bat") -> sendSpeakerBat(out)
-                path.substringBefore("?") == "/download/pc-companion.zip" -> sendCompanionZip(out)
+                cleanPath == "/download/pc-companion.zip" -> sendCompanionZip(out)
+                cleanPath == "/download/deckora.apk" -> {
+                    if (ac != null && !ac.canView(clientIp, userAgent)) {
+                        sendError(out, 403, "Forbidden", "{\"error\":\"Access denied\"}")
+                        return
+                    }
+                    sendApkDownload(socket, out)
+                }
+                cleanPath == "/download/file" -> {
+                    if (ac != null && !ac.canView(clientIp, userAgent)) {
+                        sendError(out, 403, "Forbidden", "{\"error\":\"Access denied\"}")
+                        return
+                    }
+                    sendStagedFileDownload(socket, out, parseQueryParams(path)["id"].orEmpty())
+                }
+                cleanPath == "/clipboard" -> {
+                    if (ac != null && !ac.canView(clientIp, userAgent)) {
+                        sendRawHtml(out, 403, "Forbidden", accessBlockedHtml())
+                        return
+                    }
+                    sendRawHtml(out, 200, "OK", clipboardHtml())
+                }
+                cleanPath == "/api/clipboard" -> {
+                    if (method == "POST") {
+                        if (ac != null && !ac.canControl(clientIp, userAgent)) {
+                            sendError(out, 403, "Forbidden", "{\"error\":\"View only\"}")
+                            return
+                        }
+                        if (contentLength == null) {
+                            sendError(out, 411, "Length Required", "{\"error\":\"Content-Length required\"}")
+                            return
+                        }
+                        if (contentLength > WebHubClipboardStore.MAX_HTTP_CLIPBOARD_BYTES) {
+                            sendError(out, 413, "Payload Too Large", "{\"error\":\"Payload exceeds 8 MB limit\"}")
+                            return
+                        }
+                        handleClipboardPost(socket, inp, out, req.headers["content-type"].orEmpty(), contentLength.toInt())
+                    } else {
+                        if (ac != null && !ac.canView(clientIp, userAgent)) {
+                            sendError(out, 403, "Forbidden", "{\"error\":\"Access denied\"}")
+                            return
+                        }
+                        handleClipboardGet(out, parseQueryParams(path))
+                    }
+                }
+                cleanPath == "/files" -> {
+                    if (ac != null && !ac.canView(clientIp, userAgent)) {
+                        sendRawHtml(out, 403, "Forbidden", accessBlockedHtml())
+                        return
+                    }
+                    val staged = fileRegistry?.listFiles().orEmpty()
+                    val hasApk = apkFileProvider?.invoke()?.isFile == true
+                    sendRawHtml(out, 200, "OK", filesHtml(staged, hasApk))
+                }
+                cleanPath == "/api/upload" && method == "POST" -> {
+                    if (ac != null && !ac.canControl(clientIp, userAgent)) {
+                        sendError(out, 403, "Forbidden", "{\"error\":\"View only\"}")
+                        return
+                    }
+                    if (contentLength == null) {
+                        sendError(out, 411, "Length Required", "{\"error\":\"Content-Length required\"}")
+                        return
+                    }
+                    if (contentLength > MAX_UPLOAD_HTTP_BYTES) {
+                        sendError(out, 413, "Payload Too Large", "{\"error\":\"Upload exceeds 512 MB limit\"}")
+                        return
+                    }
+                    val rawName = parseQueryParams(path)["filename"]
+                        ?: req.headers["x-file-name"]?.let {
+                            try { URLDecoder.decode(it, "UTF-8") } catch (_: Exception) { it }
+                        }
+                        ?: "upload.bin"
+                    handleFileUploadPost(
+                        socket = socket,
+                        inp = inp,
+                        out = out,
+                        rawFileName = rawName,
+                        mimeType = req.headers["content-type"].orEmpty(),
+                        contentLength = contentLength
+                    )
+                }
                 path.startsWith("/api/status") || path.startsWith("/status.json") -> {
                     val baseJson = onStatusJson?.invoke() ?: defaultStatusJson()
                     val permName = ac?.permissionOf(clientIp)?.name ?: ClientPermission.FULL_ACCESS.name
@@ -751,7 +1077,7 @@ setInterval(refreshStatus, 3000);
                         ?: defaultStatusJson()
                     sendJson(out, json)
                 }
-                path == "/pair" || path.startsWith("/pair?") || path.startsWith("/pair/") -> sendPairHtml(out)
+                cleanPath == "/pair" || path.startsWith("/pair?") || path.startsWith("/pair/") -> sendPairHtml(out)
                 else -> sendHtml(out)
             }
         } catch (_: Exception) {
@@ -762,6 +1088,234 @@ setInterval(refreshStatus, 3000);
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun readExactBytes(inp: BufferedInputStream, totalLen: Int): ByteArray {
+        val out = ByteArray(totalLen)
+        var read = 0
+        while (read < totalLen) {
+            val n = inp.read(out, read, totalLen - read)
+            if (n < 0) throw EOFException("Unexpected EOF after $read / $totalLen bytes")
+            read += n
+        }
+        return out
+    }
+
+    private fun handleClipboardGet(out: OutputStream, params: Map<String, String>) {
+        val snap = clipboardStore?.snapshot() ?: WebHubClipboardStore.Snapshot()
+        if (params["raw"] == "1" && snap.hasImage) {
+            val header = "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: ${snap.mime}\r\n" +
+                "Cache-Control: no-store\r\n" +
+                "Content-Length: ${snap.imageBytes.size}\r\n" +
+                "Connection: close\r\n\r\n"
+            out.write(header.toByteArray(Charsets.US_ASCII))
+            out.write(snap.imageBytes)
+            out.flush()
+            return
+        }
+        val b64 = if (snap.hasImage) Base64.getEncoder().encodeToString(snap.imageBytes) else ""
+        val json = JSONObject()
+            .put("ok", true)
+            .put("mime", snap.mime)
+            .put("text", snap.text)
+            .put("imageBase64", b64)
+            .put("sha256", snap.sha256)
+            .put("source", snap.source)
+            .put("timestampMs", snap.timestampMs)
+            .put("version", snap.version)
+            .toString()
+        sendJson(out, json)
+    }
+
+    private fun handleClipboardPost(
+        socket: Socket,
+        inp: BufferedInputStream,
+        out: OutputStream,
+        contentType: String,
+        contentLength: Int
+    ) {
+        val store = clipboardStore
+        if (store == null) {
+            sendError(out, 503, "Service Unavailable", "{\"error\":\"Clipboard store disabled\"}")
+            return
+        }
+        socket.soTimeout = 30_000
+        val body = readExactBytes(inp, contentLength)
+        val ct = contentType.substringBefore(';').trim().lowercase()
+        val snap = when {
+            ct == "application/json" -> {
+                val obj = try {
+                    JSONObject(String(body, Charsets.UTF_8))
+                } catch (_: Exception) {
+                    sendError(out, 400, "Bad Request", "{\"error\":\"Invalid JSON\"}")
+                    return
+                }
+                val mime = obj.optString("mime", "text/plain").trim().lowercase()
+                val source = obj.optString("source", "Browser").ifBlank { "Browser" }
+                if (mime.startsWith("image/")) {
+                    val rawB64 = obj.optString("imageBase64", "")
+                    val decoded = ClipboardImageCodec.decodeBase64(rawB64)
+                    if (decoded == null || decoded.isEmpty() || decoded.size > WebHubClipboardStore.MAX_HTTP_CLIPBOARD_BYTES) {
+                        sendError(out, 400, "Bad Request", "{\"error\":\"Invalid or oversized imageBase64\"}")
+                        return
+                    }
+                    store.setImage(decoded, mime, source)
+                } else {
+                    store.setText(obj.optString("text", ""), source)
+                }
+            }
+            ct.startsWith("image/") -> {
+                if (body.isEmpty()) {
+                    sendError(out, 400, "Bad Request", "{\"error\":\"Empty image body\"}")
+                    return
+                }
+                store.setImage(body, ct, "Browser")
+            }
+            else -> {
+                store.setText(String(body, Charsets.UTF_8), "Browser")
+            }
+        }
+        val resp = JSONObject()
+            .put("ok", true)
+            .put("mime", snap.mime)
+            .put("timestampMs", snap.timestampMs)
+            .put("version", snap.version)
+            .toString()
+        sendJson(out, resp)
+    }
+
+    private fun handleFileUploadPost(
+        socket: Socket,
+        inp: BufferedInputStream,
+        out: OutputStream,
+        rawFileName: String,
+        mimeType: String,
+        contentLength: Long
+    ) {
+        val uploadDir = (uploadDirProvider?.invoke() ?: File(System.getProperty("java.io.tmpdir"), "deckora_uploads")).apply {
+            mkdirs()
+        }
+        val safeName = FileTransferProtocol.sanitizeFileName(rawFileName)
+        val probeTarget = File(uploadDir, safeName)
+        if (!FileTransferProtocol.isPathInsideDir(uploadDir, probeTarget)) {
+            sendError(out, 403, "Forbidden", "{\"error\":\"Invalid filename\"}")
+            return
+        }
+
+        socket.soTimeout = 60_000
+        val tmpFile = File(uploadDir, ".upload_${UUID.randomUUID().toString().take(8)}_$safeName")
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(STREAM_CHUNK_BYTES)
+        var remaining = contentLength
+        try {
+            FileOutputStream(tmpFile).use { fos ->
+                while (remaining > 0L) {
+                    val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                    val n = inp.read(buf, 0, toRead)
+                    if (n < 0) throw EOFException("Upload truncated with $remaining bytes remaining")
+                    if (n == 0) continue
+                    fos.write(buf, 0, n)
+                    md.update(buf, 0, n)
+                    remaining -= n
+                }
+                fos.flush()
+            }
+        } catch (t: Throwable) {
+            tmpFile.delete()
+            sendError(out, 400, "Bad Request", "{\"error\":\"${t.message ?: "Upload failed"}\"}")
+            return
+        }
+
+        val sha = md.digest().joinToString("") { "%02x".format(it) }
+        val finalFile = FileTransferProtocol.uniqueDestinationFile(uploadDir, safeName)
+        if (!FileTransferProtocol.isPathInsideDir(uploadDir, finalFile)) {
+            tmpFile.delete()
+            sendError(out, 403, "Forbidden", "{\"error\":\"Invalid destination\"}")
+            return
+        }
+        if (!tmpFile.renameTo(finalFile)) {
+            tmpFile.copyTo(finalFile, overwrite = true)
+            tmpFile.delete()
+        }
+        val entry = fileRegistry?.stageFile(
+            file = finalFile,
+            baseDir = uploadDir,
+            fileName = finalFile.name,
+            mimeType = mimeType.substringBefore(';').trim().ifEmpty { "application/octet-stream" },
+            sha256 = sha,
+            isReceived = true
+        )
+        val resp = JSONObject()
+            .put("ok", true)
+            .put("id", entry?.id.orEmpty())
+            .put("fileName", finalFile.name)
+            .put("sizeBytes", finalFile.length())
+            .put("sha256", sha)
+            .toString()
+        sendJson(out, resp)
+    }
+
+    private fun sendStagedFileDownload(socket: Socket, out: OutputStream, id: String) {
+        val entry = fileRegistry?.get(id)
+        if (entry == null || !entry.file.isFile) {
+            sendError(out, 404, "Not Found", "{\"error\":\"File not found\"}")
+            return
+        }
+        if (!FileTransferProtocol.isPathInsideDir(entry.baseDir, entry.file)) {
+            sendError(out, 403, "Forbidden", "{\"error\":\"Path traversal blocked\"}")
+            return
+        }
+        streamFileResponse(
+            socket = socket,
+            out = out,
+            file = entry.file,
+            contentType = entry.mimeType.ifBlank { "application/octet-stream" },
+            downloadName = entry.fileName
+        )
+    }
+
+    private fun sendApkDownload(socket: Socket, out: OutputStream) {
+        val apkFile = apkFileProvider?.invoke()
+        if (apkFile == null || !apkFile.isFile || !apkFile.canRead()) {
+            sendError(out, 503, "Service Unavailable", "{\"error\":\"Deckora APK unavailable\"}")
+            return
+        }
+        streamFileResponse(
+            socket = socket,
+            out = out,
+            file = apkFile,
+            contentType = "application/vnd.android.package-archive",
+            downloadName = "Deckora.apk"
+        )
+    }
+
+    private fun streamFileResponse(
+        socket: Socket,
+        out: OutputStream,
+        file: File,
+        contentType: String,
+        downloadName: String
+    ) {
+        val safeName = FileTransferProtocol.sanitizeFileName(downloadName)
+        val size = file.length()
+        socket.soTimeout = 60_000
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: $contentType\r\n" +
+            "Content-Disposition: attachment; filename=\"$safeName\"\r\n" +
+            "Cache-Control: no-store\r\n" +
+            "Content-Length: $size\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        val buf = ByteArray(STREAM_CHUNK_BYTES)
+        FileInputStream(file).use { fis ->
+            while (true) {
+                val n = fis.read(buf)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+            }
+        }
+        out.flush()
     }
 
     private fun defaultStatusJson(): String =

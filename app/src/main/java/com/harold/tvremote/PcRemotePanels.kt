@@ -47,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -204,7 +203,7 @@ private fun PcLinkNoticeCard(vm: RemoteViewModel) {
             label = if (vm.connectionMode == ConnectionMode.WIFI_INPUT) "Reconnect PC" else "Switch to Wi-Fi Input & Connect",
             modifier = Modifier.fillMaxWidth(),
             base = Accent,
-            faceHeight = 40.dp,
+            faceHeight = 48.dp,
             fontSize = 12.sp
         ) {
             vm.selectMode(ConnectionMode.WIFI_INPUT)
@@ -278,8 +277,8 @@ fun MediaHtpcPanel(vm: RemoteViewModel) {
                     modifier = Modifier
                         .size(76.dp)
                         .clip(artShape)
-                        .background(GlassSurface, artShape)
-                        .border(1.dp, GlassBorder, artShape),
+                        .background(PanelElevated, artShape)
+                        .border(1.dp, BorderSubtle, artShape),
                     contentAlignment = Alignment.Center
                 ) {
                     val bmp = artworkBitmap
@@ -442,7 +441,7 @@ fun MediaHtpcPanel(vm: RemoteViewModel) {
                 },
                 valueRange = 0f..100f,
                 colors = SliderDefaults.colors(
-                    thumbColor = DpadGlow,
+                    thumbColor = Accent,
                     activeTrackColor = Accent,
                     inactiveTrackColor = KeyBase
                 ),
@@ -818,8 +817,8 @@ fun PresenterPanel(vm: RemoteViewModel) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(GlassSurface, boxShape)
-                        .border(1.dp, Accent.copy(alpha = 0.45f), boxShape)
+                        .background(PanelElevated, boxShape)
+                        .border(1.dp, Accent, boxShape)
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -908,10 +907,10 @@ fun PresenterPanel(vm: RemoteViewModel) {
                     .height(170.dp)
                     .clipToBounds()
                     .clip(padShape)
-                    .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)), padShape)
+                    .background(palette.panelElevated, padShape)
                     .border(
                         width = if (spotlight.enabled) 1.5.dp else 1.dp,
-                        color = if (spotlight.enabled) palette.dpadGlow else GlassBorder,
+                        color = if (spotlight.enabled) palette.accent else palette.borderSubtle,
                         shape = padShape
                     )
                     .pointerInput(spotlight.mode, spotlight.radius, spotlight.opacity) {
@@ -977,12 +976,12 @@ fun PresenterPanel(vm: RemoteViewModel) {
                     } else {
                         val rPx = (spotlight.radius / 260f) * (size.minDimension * 0.28f)
                         drawCircle(
-                            color = palette.dpadGlow.copy(alpha = 0.22f),
+                            color = palette.accent.copy(alpha = 0.22f),
                             radius = rPx,
                             center = Offset(cx, cy)
                         )
                         drawCircle(
-                            color = palette.dpadGlow,
+                            color = palette.accent,
                             radius = rPx,
                             center = Offset(cx, cy),
                             style = Stroke(width = 2.dp.toPx())
@@ -1074,7 +1073,7 @@ fun AppsPowerShortcutsPanel(vm: RemoteViewModel) {
             onDismissRequest = { pendingPowerAction = null },
             modifier = Modifier
                 .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
-                .border(1.dp, GlassBorder, RoundedCornerShape(24.dp)),
+                .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp)),
             containerColor = PanelElevated,
             shape = RoundedCornerShape(24.dp),
             title = { Text("Confirm PC $label", color = TextMain, fontWeight = FontWeight.Bold) },
@@ -1136,10 +1135,10 @@ fun AppsPowerShortcutsPanel(vm: RemoteViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(GlassSurfaceElevated, shape)
+                    .background(PanelElevated, shape)
                     .border(
                         1.dp,
-                        if (result.ok) Good.copy(alpha = 0.55f) else Danger.copy(alpha = 0.55f),
+                        if (result.ok) Good else Danger,
                         shape
                     )
                     .padding(horizontal = 12.dp, vertical = 9.dp),
@@ -1211,7 +1210,7 @@ fun AppsPowerShortcutsPanel(vm: RemoteViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(GlassSurface, rowShape)
+                            .background(PanelElevated, rowShape)
                             .border(1.dp, BorderSubtle, rowShape)
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,

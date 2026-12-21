@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -467,9 +468,9 @@ fun GlassVerticalRocker(
 }
 
 /**
- * Primary top navigation strip placing **Remote** and **Tools** first and visually prominent,
- * followed by secondary tabs (Touchpad, Apps). Horizontally scrollable at large font scales so
- * labels never clip, with >= 48dp touch targets and solid Material 3 surfaces.
+ * Primary top navigation strip placing **Remote**, **Touchpad**, and **Tools** first and
+ * visually prominent, followed by secondary tabs (Apps). Horizontally scrollable at large font
+ * scales so labels never clip, with >= 48dp touch targets and solid Material 3 surfaces.
  */
 @Composable
 fun DeckoraTopTabStrip(
@@ -490,7 +491,7 @@ fun DeckoraTopTabStrip(
     ) {
         tabs.forEachIndexed { index, label ->
             val isSelected = selectedIndex == index
-            val isPrimaryEntry = index <= 1 // Remote & Tools are the primary entries
+            val isPrimaryEntry = index <= 2 // Remote, Touchpad & Tools are the primary entries
             val shape = RoundedCornerShape(14.dp)
             val bgColor = when {
                 isSelected -> palette.primaryContainer
@@ -507,6 +508,7 @@ fun DeckoraTopTabStrip(
             Row(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
+                    .testTag("${DeckoraTestTags.TOP_TAB_PREFIX}${label.lowercase()}")
                     .clip(shape)
                     .background(bgColor, shape)
                     .border(if (isSelected) 1.5.dp else 1.dp, borderColor, shape)
@@ -515,7 +517,7 @@ fun DeckoraTopTabStrip(
                         contentDescription = label
                     }
                     .clickable(role = Role.Tab) { onSelect(index) }
-                    .padding(horizontal = if (isPrimaryEntry) 16.dp else 12.dp, vertical = 10.dp),
+                    .padding(horizontal = if (isPrimaryEntry) 14.dp else 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {

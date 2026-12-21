@@ -204,7 +204,7 @@ fun IrReplicateDialog(
             },
             modifier = Modifier
                 .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
-                .border(1.dp, GlassBorder, RoundedCornerShape(24.dp)),
+                .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp)),
             containerColor = PanelElevated,
             shape = RoundedCornerShape(24.dp),
             title = { Text("Import IR (.json or .ir)", color = TextMain, fontWeight = FontWeight.Bold) },
@@ -331,8 +331,8 @@ fun IrReplicateDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(GlassSurface, RoundedCornerShape(14.dp))
-                        .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                        .background(PanelElevated, RoundedCornerShape(14.dp))
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -556,8 +556,8 @@ fun IrReplicateDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(GlassSurface, RoundedCornerShape(12.dp))
-                                .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
+                                .background(PanelElevated, RoundedCornerShape(12.dp))
+                                .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
