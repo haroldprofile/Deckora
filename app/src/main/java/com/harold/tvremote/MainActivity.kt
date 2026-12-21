@@ -9,7 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,14 +17,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -40,16 +40,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -57,6 +52,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,27 +62,31 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             val vm: RemoteViewModel = viewModel()
-            DeckoraTheme {
+            val systemDark = isSystemInDarkTheme()
+            val useDark = resolveDarkTheme(vm.themeMode, systemDark)
+            DeckoraTheme(darkTheme = useDark) {
                 val view = LocalView.current
-                val statusBarColor = BgTop.toArgb()
-                val navBarColor = NavBarGlass.toArgb()
+                val barColor = BgTop.toArgb()
                 if (!view.isInEditMode) {
                     SideEffect {
                         val activity = view.context as? Activity
                         if (activity != null) {
                             val window = activity.window
-                            window.statusBarColor = statusBarColor
-                            window.navigationBarColor = navBarColor
+                            window.statusBarColor = barColor
+                            window.navigationBarColor = barColor
                             val controller = WindowCompat.getInsetsController(window, view)
-                            controller.isAppearanceLightStatusBars = false
-                            controller.isAppearanceLightNavigationBars = false
+                            controller.isAppearanceLightStatusBars = !useDark
+                            controller.isAppearanceLightNavigationBars = !useDark
                         }
                     }
                 }
@@ -98,15 +98,16 @@ class MainActivity : ComponentActivity() {
 
 val LocalRotateUi180 = compositionLocalOf { false }
 
+// Remote and Tools are the first, most prominent primary navigation entries.
 internal val appTabs = listOf(
     "Remote",
+    "Tools",
     "Touchpad",
-    "Apps",
-    "Tools"
+    "Apps"
 )
 
 internal fun shouldShowGlobalStatusBar(tab: Int, isFullScreen: Boolean, irSetupOpen: Boolean): Boolean =
-    !isFullScreen && !irSetupOpen && tab != 0
+    !isFullScreen && !irSetupOpen
 
 @Composable
 fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
@@ -168,7 +169,12 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                 containerColor = Color.Transparent,
                 topBar = {
                     if (!isFullScreen) {
-                        Column(modifier = Modifier.statusBarsPadding()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(BgTop)
+                                .statusBarsPadding()
+                        ) {
                             if (activeOverlay.isNotEmpty() && vm.irSetupState == null) {
                                 OverlayTopBar(
                                     title = if (activeOverlay == "devices") "Devices & Radar" else "Settings",
@@ -177,9 +183,21 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                             } else if (shouldShowGlobalStatusBar(tab, isFullScreen, vm.irSetupState != null)) {
                                 StatusBar(
                                     vm = vm,
-                                    tabTitle = appTabs.getOrElse(tab) { "Deckora" },
                                     onSwitchDevice = { activeOverlay = "devices" },
+                                    onCycleTheme = { vm.selectThemeMode(nextThemeMode(vm.themeMode)) },
                                     onOpenSettings = { activeOverlay = "settings" }
+                                )
+                                DeckoraTopTabStrip(
+                                    tabs = appTabs,
+                                    selectedIndex = tab,
+                                    onSelect = { tab = it }
+                                ) { index, tint ->
+                                    NavTabIcon(index = index, tint = tint)
+                                }
+                                HorizontalDivider(
+                                    thickness = 0.8.dp,
+                                    color = BorderSubtle,
+                                    modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
                             if (vm.notice.isNotEmpty()) {
@@ -187,12 +205,9 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 18.dp, vertical = 4.dp)
-                                        .background(
-                                            Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)),
-                                            noticeShape
-                                        )
-                                        .border(1.dp, Warn.copy(alpha = 0.50f), noticeShape)
+                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                        .background(PanelElevated, noticeShape)
+                                        .border(1.dp, Warn, noticeShape)
                                         .padding(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
                                     Text(
@@ -203,17 +218,6 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                                     )
                                 }
                             }
-                        }
-                    }
-                },
-                bottomBar = {
-                    if (!isFullScreen && vm.irSetupState == null && activeOverlay.isEmpty()) {
-                        GlassFloatingNavBar(
-                            tabs = appTabs,
-                            selectedIndex = tab,
-                            onSelect = { tab = it }
-                        ) { index, tint ->
-                            NavTabIcon(index = index, tint = tint)
                         }
                     }
                 }
@@ -234,6 +238,7 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                 Box(
                     modifier = Modifier
                         .padding(padding)
+                        .then(if (isFullScreen) Modifier else Modifier.navigationBarsPadding())
                         .fillMaxSize()
                         .then(
                             if (landscapeRotate180) {
@@ -241,62 +246,72 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                             } else {
                                 Modifier
                             }
-                        )
+                        ),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    when {
-                        vm.fullScreenMode == FullScreenMode.KEYBOARD -> FullScreenKeyboardJoystick(vm)
-                        vm.fullScreenMode == FullScreenMode.KEYBOARD_TOUCHPAD -> FullScreenKeyboardTouchpad(vm)
-                        vm.fullScreenMode == FullScreenMode.TOUCHPAD -> FullScreenTouchpad(vm)
-                        vm.irSetupState != null -> IrSetupScreen(vm)
-                        activeOverlay == "devices" -> MyDevicePanel(
-                            vm = vm,
-                            onScanPcQr = { showQrScanner = true }
-                        )
-                        activeOverlay == "settings" -> SettingsTab(vm)
-                        else -> when (tab) {
-                            0 -> RemoteTab(
+                    val contentModifier = if (isFullScreen || tab == 0) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 840.dp)
+                    }
+                    Box(modifier = contentModifier) {
+                        when {
+                            vm.fullScreenMode == FullScreenMode.KEYBOARD -> FullScreenKeyboardJoystick(vm)
+                            vm.fullScreenMode == FullScreenMode.KEYBOARD_TOUCHPAD -> FullScreenKeyboardTouchpad(vm)
+                            vm.fullScreenMode == FullScreenMode.TOUCHPAD -> FullScreenTouchpad(vm)
+                            vm.irSetupState != null -> IrSetupScreen(vm)
+                            activeOverlay == "devices" -> MyDevicePanel(
                                 vm = vm,
-                                onOpenDevices = { activeOverlay = "devices" },
-                                onOpenSettings = { activeOverlay = "settings" },
-                                onOpenTools = { tab = 3 },
-                                onOpenKeyboard = {
-                                    touchpadSubMode = 1
-                                    tab = 1
-                                },
                                 onScanPcQr = { showQrScanner = true }
                             )
-                            1 -> Column(modifier = Modifier.fillMaxSize()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 18.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Key3D(
-                                        label = "Touchpad",
-                                        modifier = Modifier.weight(1f),
-                                        base = if (touchpadSubMode == 0) Accent else KeyBase,
-                                        faceHeight = 48.dp,
-                                        fontSize = 13.sp
-                                    ) { touchpadSubMode = 0 }
-                                    Key3D(
-                                        label = "Keyboard",
-                                        modifier = Modifier.weight(1f),
-                                        base = if (touchpadSubMode == 1) Accent else KeyBase,
-                                        faceHeight = 48.dp,
-                                        fontSize = 13.sp
-                                    ) { touchpadSubMode = 1 }
+                            activeOverlay == "settings" -> SettingsTab(vm)
+                            else -> when (tab) {
+                                0 -> RemoteTab(
+                                    vm = vm,
+                                    onOpenDevices = { activeOverlay = "devices" },
+                                    onOpenSettings = { activeOverlay = "settings" },
+                                    onOpenTools = { tab = 1 },
+                                    onOpenKeyboard = {
+                                        touchpadSubMode = 1
+                                        tab = 2
+                                    },
+                                    onScanPcQr = { showQrScanner = true }
+                                )
+                                1 -> PcToolsTab(vm)
+                                2 -> Column(modifier = Modifier.fillMaxSize()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Key3D(
+                                            label = "Touchpad",
+                                            modifier = Modifier.weight(1f),
+                                            base = if (touchpadSubMode == 0) Accent else KeyBase,
+                                            faceHeight = 48.dp,
+                                            fontSize = 13.sp
+                                        ) { touchpadSubMode = 0 }
+                                        Key3D(
+                                            label = "Keyboard",
+                                            modifier = Modifier.weight(1f),
+                                            base = if (touchpadSubMode == 1) Accent else KeyBase,
+                                            faceHeight = 48.dp,
+                                            fontSize = 13.sp
+                                        ) { touchpadSubMode = 1 }
+                                    }
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        if (touchpadSubMode == 0) TouchpadTab(vm) else KeyboardTab(vm)
+                                    }
                                 }
-                                Box(modifier = Modifier.weight(1f)) {
-                                    if (touchpadSubMode == 0) TouchpadTab(vm) else KeyboardTab(vm)
-                                }
+                                else -> AppsTab(
+                                    vm = vm,
+                                    onOpenSettings = { activeOverlay = "settings" },
+                                    onOpenDevices = { activeOverlay = "devices" }
+                                )
                             }
-                            2 -> AppsTab(
-                                vm = vm,
-                                onOpenSettings = { activeOverlay = "settings" },
-                                onOpenDevices = { activeOverlay = "devices" }
-                            )
-                            else -> PcToolsTab(vm)
                         }
                     }
                 }
@@ -311,13 +326,13 @@ fun UpdateModalDialog(vm: RemoteViewModel) {
     val locked = vm.updatingApp
     AlertDialog(
         onDismissRequest = { if (!locked) vm.dismissUpdateModal() },
-        modifier = Modifier.border(1.dp, GlassBorder, RoundedCornerShape(26.dp)),
+        modifier = Modifier.border(1.dp, BorderSubtle, RoundedCornerShape(24.dp)),
         properties = DialogProperties(
             dismissOnBackPress = !locked,
             dismissOnClickOutside = !locked
         ),
         containerColor = PanelElevated,
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(24.dp),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -372,7 +387,7 @@ fun UpdateModalDialog(vm: RemoteViewModel) {
                     label = "Update now",
                     modifier = Modifier.width(132.dp),
                     base = Accent,
-                    faceHeight = 42.dp,
+                    faceHeight = 48.dp,
                     fontSize = 14.sp
                 ) { vm.installUpdate() }
             }
@@ -395,7 +410,7 @@ fun PairingDialog(vm: RemoteViewModel) {
         onDismissRequest = { vm.cancelPairing() },
         modifier = Modifier
             .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
-            .border(1.dp, GlassBorder, RoundedCornerShape(24.dp)),
+            .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp)),
         containerColor = PanelElevated,
         shape = RoundedCornerShape(24.dp),
         title = { Text("Pair with the TV", color = TextMain, fontWeight = FontWeight.Bold) },
@@ -407,7 +422,9 @@ fun PairingDialog(vm: RemoteViewModel) {
                     onValueChange = { code = it.take(6).uppercase() },
                     singleLine = true,
                     label = { Text("Code") },
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
                 )
                 if (vm.pairingError.isNotEmpty()) {
                     Text(
@@ -424,7 +441,7 @@ fun PairingDialog(vm: RemoteViewModel) {
                 label = "Pair",
                 modifier = Modifier.width(96.dp),
                 base = Accent,
-                faceHeight = 38.dp,
+                faceHeight = 48.dp,
                 fontSize = 13.sp
             ) { vm.submitPairingCode(code) }
         },
@@ -441,7 +458,7 @@ private fun OverlayTopBar(title: String, onBack: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -468,8 +485,8 @@ private fun OverlayTopBar(title: String, onBack: () -> Unit) {
 @Composable
 fun StatusBar(
     vm: RemoteViewModel,
-    tabTitle: String = "Deckora",
     onSwitchDevice: () -> Unit = { vm.connect() },
+    onCycleTheme: () -> Unit = {},
     onOpenSettings: () -> Unit = {}
 ) {
     val dot = when {
@@ -489,22 +506,27 @@ fun StatusBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(tabTitle, color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.weight(1f))
         GlassPillSelector(
             title = deviceChipTitle,
             subtitle = vm.status,
             statusColor = dot,
+            modifier = Modifier.weight(1f),
             onClick = onSwitchDevice
         )
         GlassCircleButton(
+            onClick = onCycleTheme,
+            size = 48.dp,
+            contentDescription = "Theme: ${vm.themeMode.label}. Tap to switch"
+        ) { tint ->
+            ThemeModeIcon(mode = vm.themeMode, tint = tint)
+        }
+        GlassCircleButton(
             onClick = onOpenSettings,
             size = 48.dp,
-            glowColor = SecondaryAccent,
             contentDescription = "Settings"
         ) { tint ->
             NavTabIcon(index = 99, tint = tint)
@@ -514,7 +536,7 @@ fun StatusBar(
 
 @Composable
 private fun NavTabIcon(index: Int, tint: Color) {
-    Canvas(modifier = Modifier.size(20.dp)) {
+    Canvas(modifier = Modifier.size(18.dp)) {
         val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         val w = size.width
         val h = size.height
@@ -533,6 +555,14 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 drawLine(tint, Offset(w * 0.50f, h * 0.40f), Offset(w * 0.50f, h * 0.68f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
             }
             1 -> {
+                // Tools (webcam / hub lens)
+                val c = Offset(w * 0.50f, h * 0.42f)
+                drawCircle(color = tint, radius = w * 0.30f, center = c, style = stroke)
+                drawCircle(color = tint, radius = w * 0.12f, center = c)
+                drawLine(tint, Offset(w * 0.50f, h * 0.72f), Offset(w * 0.50f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.28f, h * 0.86f), Offset(w * 0.72f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+            }
+            2 -> {
                 // Touchpad
                 drawRoundRect(
                     color = tint,
@@ -555,7 +585,7 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 }
                 drawPath(path = cursor, color = tint)
             }
-            2 -> {
+            3 -> {
                 // Apps (2x2 rounded grid)
                 val cell = w * 0.34f
                 val r = CornerRadius(3.dp.toPx(), 3.dp.toPx())
@@ -563,14 +593,6 @@ private fun NavTabIcon(index: Int, tint: Color) {
                 drawRoundRect(tint, Offset(w * 0.56f, h * 0.10f), Size(cell, cell), r, style = stroke)
                 drawRoundRect(tint, Offset(w * 0.10f, h * 0.56f), Size(cell, cell), r, style = stroke)
                 drawRoundRect(tint, Offset(w * 0.56f, h * 0.56f), Size(cell, cell), r, style = stroke)
-            }
-            3 -> {
-                // Tools (webcam / hub lens)
-                val c = Offset(w * 0.50f, h * 0.42f)
-                drawCircle(color = tint, radius = w * 0.30f, center = c, style = stroke)
-                drawCircle(color = tint, radius = w * 0.12f, center = c)
-                drawLine(tint, Offset(w * 0.50f, h * 0.72f), Offset(w * 0.50f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.28f, h * 0.86f), Offset(w * 0.72f, h * 0.86f), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
             }
             else -> {
                 // Settings gear
