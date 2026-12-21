@@ -1,45 +1,157 @@
 package com.harold.tvremote
 
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.pow
 
-// Deckora unified dark Material 3 color tokens
+// ----- Dark Mode Material 3 Tokens (Midnight Slate + Logo Cyan/Indigo) -----
 val DeckoraBackground = Color(0xFF0F172A)
 val DeckoraSurface = Color(0xFF1E293B)
 val DeckoraSurfaceElevated = Color(0xFF212E42)
 val DeckoraPrimary = Color(0xFF22D3EE)
+val DeckoraOnPrimary = Color(0xFF0F172A)
+val DeckoraPrimaryContainer = Color(0xFF164E63)
+val DeckoraOnPrimaryContainer = Color(0xFFECFEFF)
 val DeckoraSecondary = Color(0xFF818CF8)
+val DeckoraOnSecondary = Color(0xFF0F172A)
+val DeckoraSecondaryContainer = Color(0xFF312E81)
+val DeckoraOnSecondaryContainer = Color(0xFFEEF2FF)
 val DeckoraText = Color(0xFFF1F5F9)
 val DeckoraMuted = Color(0xFF94A3B8)
 val DeckoraError = Color(0xFFF87171)
-val DeckoraOnPrimary = Color(0xFF0F172A)
-val DeckoraOnSecondary = Color(0xFF0F172A)
+val DeckoraOnError = Color(0xFF0F172A)
 val DeckoraGood = Color(0xFF34D399)
 val DeckoraWarn = Color(0xFFFBBF24)
-val DeckoraBorder = Color(0x26F1F5F9)
+val DeckoraBorder = Color(0xFF334155)
+val DeckoraOutline = Color(0xFF475569)
 val DeckoraShadow = Color(0xFF070C18)
 
-val DeckoraColorScheme = darkColorScheme(
+// ----- Light Mode Material 3 Tokens (Crisp Cool White + Deep Cyan/Indigo) -----
+val DeckoraLightBackground = Color(0xFFF8FAFC)
+val DeckoraLightSurface = Color(0xFFFFFFFF)
+val DeckoraLightSurfaceElevated = Color(0xFFEEF2F7)
+val DeckoraLightPrimary = Color(0xFF0E7490)
+val DeckoraLightOnPrimary = Color(0xFFFFFFFF)
+val DeckoraLightPrimaryContainer = Color(0xFFCFFAFE)
+val DeckoraLightOnPrimaryContainer = Color(0xFF083344)
+val DeckoraLightSecondary = Color(0xFF4F46E5)
+val DeckoraLightOnSecondary = Color(0xFFFFFFFF)
+val DeckoraLightSecondaryContainer = Color(0xFFE0E7FF)
+val DeckoraLightOnSecondaryContainer = Color(0xFF1E1B4B)
+val DeckoraLightText = Color(0xFF0F172A)
+val DeckoraLightMuted = Color(0xFF475569)
+val DeckoraLightError = Color(0xFFDC2626)
+val DeckoraLightOnError = Color(0xFFFFFFFF)
+val DeckoraLightGood = Color(0xFF047857)
+val DeckoraLightWarn = Color(0xFFB45309)
+val DeckoraLightBorder = Color(0xFFCBD5E1)
+val DeckoraLightOutline = Color(0xFF94A3B8)
+val DeckoraLightShadow = Color(0xFFCBD5E1)
+
+val DeckoraDarkColorScheme = darkColorScheme(
     primary = DeckoraPrimary,
     onPrimary = DeckoraOnPrimary,
+    primaryContainer = DeckoraPrimaryContainer,
+    onPrimaryContainer = DeckoraOnPrimaryContainer,
     secondary = DeckoraSecondary,
     onSecondary = DeckoraOnSecondary,
+    secondaryContainer = DeckoraSecondaryContainer,
+    onSecondaryContainer = DeckoraOnSecondaryContainer,
     background = DeckoraBackground,
     onBackground = DeckoraText,
     surface = DeckoraSurface,
     onSurface = DeckoraText,
     surfaceVariant = DeckoraSurfaceElevated,
     onSurfaceVariant = DeckoraMuted,
-    outline = DeckoraBorder,
+    outline = DeckoraOutline,
+    outlineVariant = DeckoraBorder,
     error = DeckoraError,
-    onError = DeckoraOnPrimary
+    onError = DeckoraOnError
+)
+
+val DeckoraLightColorScheme = lightColorScheme(
+    primary = DeckoraLightPrimary,
+    onPrimary = DeckoraLightOnPrimary,
+    primaryContainer = DeckoraLightPrimaryContainer,
+    onPrimaryContainer = DeckoraLightOnPrimaryContainer,
+    secondary = DeckoraLightSecondary,
+    onSecondary = DeckoraLightOnSecondary,
+    secondaryContainer = DeckoraLightSecondaryContainer,
+    onSecondaryContainer = DeckoraLightOnSecondaryContainer,
+    background = DeckoraLightBackground,
+    onBackground = DeckoraLightText,
+    surface = DeckoraLightSurface,
+    onSurface = DeckoraLightText,
+    surfaceVariant = DeckoraLightSurfaceElevated,
+    onSurfaceVariant = DeckoraLightMuted,
+    outline = DeckoraLightOutline,
+    outlineVariant = DeckoraLightBorder,
+    error = DeckoraLightError,
+    onError = DeckoraLightOnError
+)
+
+// Backward-compatible alias for the dark Material 3 scheme.
+val DeckoraColorScheme = DeckoraDarkColorScheme
+
+val DeckoraTypography = Typography(
+    titleLarge = TextStyle(
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        fontWeight = FontWeight.Bold
+    ),
+    titleMedium = TextStyle(
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.SemiBold
+    ),
+    bodyLarge = TextStyle(
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.Medium
+    ),
+    bodyMedium = TextStyle(
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.Normal
+    ),
+    labelLarge = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.SemiBold
+    ),
+    labelMedium = TextStyle(
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.SemiBold
+    ),
+    labelSmall = TextStyle(
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.6.sp
+    )
+)
+
+val DeckoraShapes = Shapes(
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 @Immutable
@@ -57,7 +169,7 @@ data class TvPalette(
     val textMain: Color,
     val textDim: Color,
     val borderSubtle: Color,
-    val ambientGlow: Color = Color(0x2922D3EE),
+    val ambientGlow: Color = Color.Transparent,
     val glassSurface: Color = panel,
     val glassSurfaceElevated: Color = panelElevated,
     val glassBorder: Color = borderSubtle,
@@ -65,12 +177,18 @@ data class TvPalette(
     val navBarGlass: Color = panel,
     val accentText: Color = accent,
     val dangerText: Color = danger,
-    val secondary: Color = DeckoraSecondary,
-    val onAccent: Color = DeckoraOnPrimary,
-    val onSecondary: Color = DeckoraOnSecondary
+    val secondary: Color = if (isDark) DeckoraSecondary else DeckoraLightSecondary,
+    val onAccent: Color = if (isDark) DeckoraOnPrimary else DeckoraLightOnPrimary,
+    val onSecondary: Color = if (isDark) DeckoraOnSecondary else DeckoraLightOnSecondary,
+    val primaryContainer: Color = if (isDark) DeckoraPrimaryContainer else DeckoraLightPrimaryContainer,
+    val onPrimaryContainer: Color = if (isDark) DeckoraOnPrimaryContainer else DeckoraLightOnPrimaryContainer,
+    val secondaryContainer: Color = if (isDark) DeckoraSecondaryContainer else DeckoraLightSecondaryContainer,
+    val onSecondaryContainer: Color = if (isDark) DeckoraOnSecondaryContainer else DeckoraLightOnSecondaryContainer,
+    val outline: Color = if (isDark) DeckoraOutline else DeckoraLightOutline,
+    val shadow: Color = if (isDark) DeckoraShadow else DeckoraLightShadow
 )
 
-val DeckoraPalette = TvPalette(
+val DarkTvPalette = TvPalette(
     isDark = true,
     bgTop = DeckoraBackground,
     bgBottom = DeckoraBackground,
@@ -84,7 +202,7 @@ val DeckoraPalette = TvPalette(
     textMain = DeckoraText,
     textDim = DeckoraMuted,
     borderSubtle = DeckoraBorder,
-    ambientGlow = Color(0x2922D3EE),
+    ambientGlow = Color.Transparent,
     glassSurface = DeckoraSurface,
     glassSurfaceElevated = DeckoraSurfaceElevated,
     glassBorder = DeckoraBorder,
@@ -94,14 +212,52 @@ val DeckoraPalette = TvPalette(
     dangerText = DeckoraError,
     secondary = DeckoraSecondary,
     onAccent = DeckoraOnPrimary,
-    onSecondary = DeckoraOnSecondary
+    onSecondary = DeckoraOnSecondary,
+    primaryContainer = DeckoraPrimaryContainer,
+    onPrimaryContainer = DeckoraOnPrimaryContainer,
+    secondaryContainer = DeckoraSecondaryContainer,
+    onSecondaryContainer = DeckoraOnSecondaryContainer,
+    outline = DeckoraOutline,
+    shadow = DeckoraShadow
 )
 
-// Keep aliases pointing to the unified Deckora dark palette for backward compatibility.
-val DarkTvPalette = DeckoraPalette
-val LightTvPalette = DeckoraPalette
+val LightTvPalette = TvPalette(
+    isDark = false,
+    bgTop = DeckoraLightBackground,
+    bgBottom = DeckoraLightBackground,
+    panel = DeckoraLightSurface,
+    panelElevated = DeckoraLightSurfaceElevated,
+    keyBase = DeckoraLightSurface,
+    accent = DeckoraLightPrimary,
+    danger = DeckoraLightError,
+    good = DeckoraLightGood,
+    warn = DeckoraLightWarn,
+    textMain = DeckoraLightText,
+    textDim = DeckoraLightMuted,
+    borderSubtle = DeckoraLightBorder,
+    ambientGlow = Color.Transparent,
+    glassSurface = DeckoraLightSurface,
+    glassSurfaceElevated = DeckoraLightSurfaceElevated,
+    glassBorder = DeckoraLightBorder,
+    dpadGlow = DeckoraLightPrimary,
+    navBarGlass = DeckoraLightSurface,
+    accentText = DeckoraLightPrimary,
+    dangerText = DeckoraLightError,
+    secondary = DeckoraLightSecondary,
+    onAccent = DeckoraLightOnPrimary,
+    onSecondary = DeckoraLightOnSecondary,
+    primaryContainer = DeckoraLightPrimaryContainer,
+    onPrimaryContainer = DeckoraLightOnPrimaryContainer,
+    secondaryContainer = DeckoraLightSecondaryContainer,
+    onSecondaryContainer = DeckoraLightOnSecondaryContainer,
+    outline = DeckoraLightOutline,
+    shadow = DeckoraLightShadow
+)
 
-val LocalTvPalette = staticCompositionLocalOf { DeckoraPalette }
+// Backward-compatible default dark palette alias.
+val DeckoraPalette = DarkTvPalette
+
+val LocalTvPalette = staticCompositionLocalOf { DarkTvPalette }
 
 val BgTop: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.bgTop
@@ -121,8 +277,26 @@ val KeyBase: Color
 val Accent: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.accent
 
+val OnAccent: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.onAccent
+
 val SecondaryAccent: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.secondary
+
+val OnSecondaryAccent: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.onSecondary
+
+val PrimaryContainer: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.primaryContainer
+
+val OnPrimaryContainer: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.onPrimaryContainer
+
+val SecondaryContainer: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.secondaryContainer
+
+val OnSecondaryContainer: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.onSecondaryContainer
 
 val Danger: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.danger
@@ -148,6 +322,9 @@ val TextDim: Color
 val BorderSubtle: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.borderSubtle
 
+val OutlineStrong: Color
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.outline
+
 val AmbientGlow: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.ambientGlow
 
@@ -167,10 +344,26 @@ val NavBarGlass: Color
     @Composable @ReadOnlyComposable get() = LocalTvPalette.current.navBarGlass
 
 val RimHighlight: Color
-    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.glassBorder
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.borderSubtle
 
 val DepthShadow: Color
-    @Composable @ReadOnlyComposable get() = DeckoraShadow
+    @Composable @ReadOnlyComposable get() = LocalTvPalette.current.shadow
+
+/** Resolves [ThemeMode] into a concrete dark/light boolean. */
+internal fun resolveDarkTheme(themeMode: ThemeMode, systemInDarkTheme: Boolean): Boolean =
+    when (themeMode) {
+        ThemeMode.SYSTEM -> systemInDarkTheme
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+
+/** Cycles System -> Light -> Dark -> System for the quick top-bar theme switch. */
+internal fun nextThemeMode(current: ThemeMode): ThemeMode =
+    when (current) {
+        ThemeMode.SYSTEM -> ThemeMode.LIGHT
+        ThemeMode.LIGHT -> ThemeMode.DARK
+        ThemeMode.DARK -> ThemeMode.SYSTEM
+    }
 
 /** Composites [foreground] over opaque [background] for accurate luminance & WCAG checks. */
 internal fun compositeOverOpaque(foreground: Color, background: Color): Color {
@@ -205,10 +398,17 @@ internal fun wcagContrastRatio(foreground: Color, background: Color): Double {
 }
 
 @Composable
-fun DeckoraTheme(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalTvPalette provides DeckoraPalette) {
+fun DeckoraTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit
+) {
+    val palette = if (darkTheme) DarkTvPalette else LightTvPalette
+    val colorScheme = if (darkTheme) DeckoraDarkColorScheme else DeckoraLightColorScheme
+    CompositionLocalProvider(LocalTvPalette provides palette) {
         MaterialTheme(
-            colorScheme = DeckoraColorScheme,
+            colorScheme = colorScheme,
+            typography = DeckoraTypography,
+            shapes = DeckoraShapes,
             content = content
         )
     }
@@ -216,8 +416,8 @@ fun DeckoraTheme(content: @Composable () -> Unit) {
 
 @Composable
 fun TvTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    DeckoraTheme(content = content)
+    DeckoraTheme(darkTheme = darkTheme, content = content)
 }

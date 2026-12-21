@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Deckora" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/deckora_window_bg</item>
+        <item name="android:statusBarColor">@color/deckora_window_bg</item>
+        <item name="android:navigationBarColor">@color/deckora_window_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <color name="deckora_window_bg">#0F172A</color>
+</resources>

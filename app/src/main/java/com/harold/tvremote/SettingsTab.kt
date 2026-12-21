@@ -104,10 +104,51 @@ fun SettingsTab(vm: RemoteViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // ----- CONNECTION (Reference Image 2 grouped settings) -----
+        // ----- APPEARANCE (Global Theme: System / Light / Dark) -----
+        GlassSettingsGroup("APPEARANCE") {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Theme",
+                    color = TextMain,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ThemeMode.values().forEach { mode ->
+                        val selected = vm.themeMode == mode
+                        Key3D(
+                            label = mode.label,
+                            modifier = Modifier.weight(1f),
+                            base = if (selected) Accent else PanelElevated,
+                            faceHeight = 48.dp,
+                            fontSize = 13.sp
+                        ) {
+                            vm.selectThemeMode(mode)
+                        }
+                    }
+                }
+                Text(
+                    text = when (vm.themeMode) {
+                        ThemeMode.SYSTEM -> "Follows your Android system light or dark theme automatically."
+                        ThemeMode.LIGHT -> "Always uses Deckora Light theme."
+                        ThemeMode.DARK -> "Always uses Deckora Dark theme."
+                    },
+                    color = TextDim,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        // ----- CONNECTION (Grouped settings) -----
         GlassSettingsGroup("CONNECTION") {
             Column(
                 modifier = Modifier.padding(14.dp),
