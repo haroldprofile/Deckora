@@ -517,20 +517,64 @@ class BluetoothHidController(
     @Volatile private var linked = false
     @Volatile private var closed = false
 
+    private fun postStatus(msg: String) {
+        main.post { if (!closed) onStatus?.invoke(msg) }
+    }
+
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
-            if (registered) tryLink(0)
+            if (closed) return
+            if (registered) {
+                if (address.isBlank()) {
+                    postStatus("HID ready — pair from your laptop now")
+                } else {
+                    main.post { tryLink(0) }
+                }
+            } else if (!linked) {
+                postStatus("Disconnected")
+            }
         }
 
         override fun onConnectionStateChanged(d: BluetoothDevice, state: Int) {
-            if (!d.address.equals(address, ignoreCase = true)) return
+            if (address.isNotBlank() && !d.address.equals(address, ignoreCase = true)) return
             when (state) {
-                BluetoothProfile.STATE_CONNECTED -> { linked = true; onStatus?.invoke("Paired") }
-                BluetoothProfile.STATE_CONNECTING -> onStatus?.invoke("Connecting...")
+                BluetoothProfile.STATE_CONNECTED -> {
+                    device = d
+                    linked = true
+                    postStatus("Paired")
+                }
+                BluetoothProfile.STATE_CONNECTING -> postStatus("Connecting...")
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     linked = false
-                    if (!closed) onStatus?.invoke("Disconnected")
+                    if (!closed) postStatus("Disconnected")
                 }
+            }
+        }
+
+        override fun onGetReport(d: BluetoothDevice, type: Byte, id: Byte, bufferSize: Int) {
+            val size = when (id.toInt()) {
+                1 -> 8
+                2 -> 2
+                3 -> 4
+                else -> bufferSize.coerceIn(1, 8)
+            }
+            try {
+                hid?.replyReport(d, type, id, ByteArray(size))
+            } catch (_: RuntimeException) {
+            }
+        }
+
+        override fun onSetReport(d: BluetoothDevice, type: Byte, id: Byte, data: ByteArray) {
+            try {
+                hid?.reportError(d, BluetoothHidDevice.ERROR_RSP_SUCCESS)
+            } catch (_: RuntimeException) {
+            }
+        }
+
+        override fun onSetProtocol(d: BluetoothDevice, protocol: Byte) {
+            try {
+                hid?.reportError(d, BluetoothHidDevice.ERROR_RSP_SUCCESS)
+            } catch (_: RuntimeException) {
             }
         }
     }
@@ -542,12 +586,15 @@ class BluetoothHidController(
         if (closed || linked || h == null || d == null) return
         if (h.getConnectionState(d) == BluetoothProfile.STATE_CONNECTED) {
             linked = true
-            onStatus?.invoke("Paired")
+            postStatus("Paired")
             return
         }
         if (attempt >= 5) {
-            onStatus?.invoke("Failed: paired, but the other phone did not accept the keyboard link. " +
-                "On it, open Bluetooth settings, tap this phone and turn on Input device, then connect again.")
+            postStatus(
+                "Failed: host did not accept Bluetooth HID. " +
+                    "On Windows/Mac: remove this phone in Bluetooth settings, tap 'Make phone discoverable' here, then pair again. " +
+                    "On Android: enable 'Input device' for this phone in Bluetooth settings."
+            )
             return
         }
         if (attempt > 0) h.disconnect(d)
@@ -555,17 +602,27 @@ class BluetoothHidController(
         main.postDelayed({ tryLink(attempt + 1) }, 4000)
     }
 
+    private fun registerHidApp(h: BluetoothHidDevice, retryOnFail: Boolean) {
+        if (closed) return
+        val sdp = BluetoothHidDeviceAppSdpSettings(
+            "TV Remote", "Phone as TV remote", "TvRemote",
+            BluetoothHidDevice.SUBCLASS1_COMBO, HidKeyMap.descriptor(withMouse)
+        )
+        if (!h.registerApp(sdp, null, null, executor, callback)) {
+            if (retryOnFail) {
+                try { h.unregisterApp() } catch (_: Exception) {}
+                main.postDelayed({ registerHidApp(h, retryOnFail = false) }, 400)
+            } else {
+                postStatus(BluetoothSupport.UNSUPPORTED)
+            }
+        }
+    }
+
     private val proxyListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
             val h = proxy as BluetoothHidDevice
             hid = h
-            val sdp = BluetoothHidDeviceAppSdpSettings(
-                "TV Remote", "Phone as TV remote", "TvRemote",
-                BluetoothHidDevice.SUBCLASS1_COMBO, HidKeyMap.descriptor(withMouse)
-            )
-            if (!h.registerApp(sdp, null, null, executor, callback)) {
-                onStatus?.invoke(BluetoothSupport.UNSUPPORTED)
-            }
+            registerHidApp(h, retryOnFail = true)
         }
 
         override fun onServiceDisconnected(profile: Int) {
@@ -578,17 +635,17 @@ class BluetoothHidController(
         closed = false
         val a = adapter
         if (a == null) {
-            onStatus?.invoke("Failed: this phone has no Bluetooth.")
+            postStatus("Failed: this phone has no Bluetooth.")
             return
         }
-        device = a.getRemoteDevice(address)
-        onStatus?.invoke("Connecting...")
+        device = if (address.isNotBlank()) a.getRemoteDevice(address) else null
+        postStatus(if (address.isNotBlank()) "Connecting..." else "Preparing Bluetooth HID...")
         if (!a.getProfileProxy(ctx, proxyListener, BluetoothProfile.HID_DEVICE)) {
-            onStatus?.invoke(BluetoothSupport.UNSUPPORTED)
+            postStatus(BluetoothSupport.UNSUPPORTED)
             return
         }
         // Phones that block the HID device profile often never answer at all.
-        main.postDelayed({ if (hid == null && !closed) onStatus?.invoke(BluetoothSupport.UNSUPPORTED) }, 6000)
+        main.postDelayed({ if (hid == null && !closed) postStatus(BluetoothSupport.UNSUPPORTED) }, 6000)
     }
 
     private fun report(id: Int, data: ByteArray) {

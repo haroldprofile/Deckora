@@ -194,6 +194,7 @@ fun BluetoothSection(vm: RemoteViewModel) {
         }
         Key3D("Make phone discoverable", Modifier.fillMaxWidth()) {
             if (problem == null) {
+                vm.prepareBluetoothHidForPairing()
                 discoverable.launch(
                     Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
                         .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120)

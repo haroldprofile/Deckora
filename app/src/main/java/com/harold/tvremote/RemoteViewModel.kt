@@ -767,6 +767,20 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         store.btMouse = on
     }
 
+    /** Registers the HID SDP profile before pairing so Windows/Mac caches this phone as a keyboard/mouse. */
+    fun prepareBluetoothHidForPairing() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        if (BluetoothSupport.problem(ctx) != null) return
+        if (client is BluetoothHidController && status == "Paired") return
+        client?.close()
+        client = null
+        val c = BluetoothHidController(ctx, "", btMouse)
+        c.onStatus = { status = it }
+        c.onNotice = { notice = it }
+        client = c
+        c.connect()
+    }
+
     private fun connectBluetooth() {
         client?.close()
         client = null
