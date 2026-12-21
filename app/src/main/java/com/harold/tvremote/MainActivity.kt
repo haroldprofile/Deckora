@@ -107,7 +107,7 @@ internal val appTabs = listOf(
 )
 
 internal fun shouldShowGlobalStatusBar(tab: Int, isFullScreen: Boolean, irSetupOpen: Boolean): Boolean =
-    !isFullScreen && !irSetupOpen
+    tab >= 0 && !isFullScreen && !irSetupOpen
 
 @Composable
 fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {

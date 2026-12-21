@@ -192,7 +192,6 @@ private fun CategoryCard3D(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val isDark = LocalTvPalette.current.isDark
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val depth = 6.dp
@@ -318,7 +317,6 @@ private fun BrandRow3D(
     templateCount: Int,
     onClick: () -> Unit
 ) {
-    val isDark = LocalTvPalette.current.isDark
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val depth = 4.dp
