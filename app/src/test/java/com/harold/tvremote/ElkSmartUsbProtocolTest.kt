@@ -39,14 +39,18 @@ class ElkSmartUsbProtocolTest {
 
     @Test
     fun encodeTickScalesBy16AndEscapes0xFF() {
-        // 560us / 16 = 35 -> 0x23
+        // <= 2032 us: single byte of 16 us ticks (high bit 0)
         assertArrayEquals(byteArrayOf(35), ElkSmartUsbProtocol.encodeTick(560))
-        // 127 * 16 = 2032us -> single byte 0x7F
         assertArrayEquals(byteArrayOf(0x7F), ElkSmartUsbProtocol.encodeTick(2032))
-        // 255 * 16 = 4080us -> LEB128 low byte would be (0x7F | 0x80) = 0xFF, must be escaped to 0xFE!
-        val escaped = ElkSmartUsbProtocol.encodeTick(255 * 16)
+        // > 2032 us: raw microseconds in LEB128 (NOT divided by 16)
+        // 4000 us = 0x0FA0 -> low 7 bits 0x20 | 0x80 = 0xA0, high bits 0x1F
+        assertArrayEquals(byteArrayOf(0xA0.toByte(), 0x1F), ElkSmartUsbProtocol.encodeTick(4000))
+        // 9000 us = 0x2328 -> low 7 bits 0x28 | 0x80 = 0xA8, high bits 0x46
+        assertArrayEquals(byteArrayOf(0xA8.toByte(), 0x46), ElkSmartUsbProtocol.encodeTick(9000))
+        // 4095 us = 0x0FFF -> low byte would be (0x7F | 0x80) = 0xFF, must be escaped to 0xFE
+        val escaped = ElkSmartUsbProtocol.encodeTick(4095)
         assertTrue(escaped.none { (it.toInt() and 0xFF) == 0xFF })
-        assertEquals(0xFE.toByte(), escaped[0])
+        assertArrayEquals(byteArrayOf(0xFE.toByte(), 0x1F), escaped)
     }
 
     @Test
@@ -180,12 +184,11 @@ class ElkSmartUsbProtocolTest {
         assertEquals(0x7001, d552?.rawTypeId)
         assertTrue(d552!!.revisionLabel.contains("D552"))
 
-        // 4th-gen EKX4S (PID 0x0195) / EKX5S-T (PID 0x0184) ET219i dongles return 0x7001
-        // in the handshake but still require D226 (WAVZip + HufMZip) encoding.
+        // EKX4S (PID 0x0195) returning 0x7001 uses plain WAVZip (D552), not Huffman.
         val ekx4s = ElkSmartUsbProtocol.parseHandshakeResponse(d552Resp, productId = 0x0195)
-        assertEquals(ElkSmartDeviceType.D226, ekx4s?.deviceType)
+        assertEquals(ElkSmartDeviceType.D552, ekx4s?.deviceType)
         assertEquals(0x7001, ekx4s?.rawTypeId)
-        assertTrue(ekx4s!!.revisionLabel.contains("0x0195"))
+        assertTrue(ekx4s!!.revisionLabel.contains("D552"))
 
         val faEcho = byteArrayOf(0xFA.toByte(), 0xFA.toByte(), 0xFA.toByte(), 0xFA.toByte())
         val pidFallback = ElkSmartUsbProtocol.parseHandshakeResponse(faEcho, productId = 0x02AA)

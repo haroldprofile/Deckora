@@ -128,8 +128,6 @@ object ElkSmartUsbLock {
  */
 object ElkSmartUsbProtocol {
     const val ELKSMART_VID = 0x045C
-    /** Known USB PIDs for ET219i / EKX4S / EKX5S-T dongles that require Stage 2 HufMZip (D226). */
-    private val HUFFMAN_PIDS = setOf(0x02AA, 0x0195, 0x0184)
     const val CHUNK_DATA_SIZE = 62
     const val TICK_US = 16
 
@@ -201,19 +199,11 @@ object ElkSmartUsbProtocol {
                     rawTypeId = rawTypeId,
                     revisionLabel = "D226 / ET219i (0x02AA)"
                 )
-                typeHi == 0x70 && typeLo == 0x01 -> if (productId in HUFFMAN_PIDS) {
-                    ElkSmartDeviceInfo(
-                        deviceType = ElkSmartDeviceType.D226,
-                        rawTypeId = rawTypeId,
-                        revisionLabel = "D226 / ET219i (PID 0x%04X, rev 0x7001)".format(productId)
-                    )
-                } else {
-                    ElkSmartDeviceInfo(
-                        deviceType = ElkSmartDeviceType.D552,
-                        rawTypeId = rawTypeId,
-                        revisionLabel = "D552 (0x7001)"
-                    )
-                }
+                typeHi == 0x70 && typeLo == 0x01 -> ElkSmartDeviceInfo(
+                    deviceType = ElkSmartDeviceType.D552,
+                    rawTypeId = rawTypeId,
+                    revisionLabel = "D552 (0x7001)"
+                )
                 else -> ElkSmartDeviceInfo(
                     deviceType = defaultType,
                     rawTypeId = rawTypeId,
@@ -222,11 +212,11 @@ object ElkSmartUsbProtocol {
             }
         }
 
-        if (productId in HUFFMAN_PIDS) {
+        if (productId == 0x02AA) {
             return ElkSmartDeviceInfo(
                 deviceType = ElkSmartDeviceType.D226,
-                rawTypeId = productId,
-                revisionLabel = "D226 / ET219i (PID 0x%04X)".format(productId)
+                rawTypeId = 0x02AA,
+                revisionLabel = "D226 / ET219i (PID 0x02AA)"
             )
         }
         return ElkSmartDeviceInfo(
@@ -270,35 +260,36 @@ object ElkSmartUsbProtocol {
     }
 
     /**
-     * Encodes a microsecond duration as 16us ticks in LEB128, escaping any 0xFF byte to 0xFE
-     * so it cannot collide with structural 0xFF delimiters.
+     * Encodes a microsecond duration for ElkSmart WAVZip:
+     * - `<= 2032 us`: single byte of 16 us ticks (`round(us / 16)`, clamped to `2..127` so it
+     *   cannot collide with dictionary tokens `0x00`/`0x01` and has high bit 0).
+     * - `> 2032 us`: raw **microseconds** (NOT divided by 16) in LEB128 (high bit 1 on
+     *   continuation bytes), escaping any `0xFF` byte to `0xFE`.
      */
     fun encodeTick(microseconds: Int): ByteArray {
-        val ticks = (microseconds.coerceAtLeast(TICK_US).toDouble() / TICK_US).roundToInt().coerceAtLeast(1)
-        return encodeTickValue(ticks)
+        val us = microseconds.coerceAtLeast(TICK_US * 2)
+        if (us <= 2032) {
+            val ticks = (us.toDouble() / TICK_US).roundToInt().coerceIn(2, 0x7F)
+            return byteArrayOf(ticks.toByte())
+        }
+        return encodeLeb128(us)
     }
 
-    /**
-     * Encodes an inline literal pulse/space duration in WAVZip body, clamping ticks to >= 2
-     * (>= 32 us) so the leading byte can never emit 0x00 or 0x01 and collide with dictionary tokens.
-     */
-    fun encodeLiteralTick(microseconds: Int): ByteArray {
-        val ticks = (microseconds.coerceAtLeast(TICK_US * 2).toDouble() / TICK_US).roundToInt().coerceAtLeast(2)
-        return encodeTickValue(ticks)
-    }
+    /** Alias for [encodeTick]; values `<= 2032 us` are already clamped to `>= 0x02`. */
+    fun encodeLiteralTick(microseconds: Int): ByteArray = encodeTick(microseconds)
 
-    private fun encodeTickValue(initialTicks: Int): ByteArray {
-        var ticks = initialTicks
+    private fun encodeLeb128(initialValue: Int): ByteArray {
+        var value = initialValue
         val out = ByteArrayOutputStream()
         while (true) {
-            var byteVal = ticks and 0x7F
-            ticks = ticks ushr 7
-            if (ticks != 0) {
+            var byteVal = value and 0x7F
+            value = value ushr 7
+            if (value != 0) {
                 byteVal = byteVal or 0x80
             }
             if (byteVal == 0xFF) byteVal = 0xFE
             out.write(byteVal)
-            if (ticks == 0) break
+            if (value == 0) break
         }
         return out.toByteArray()
     }
