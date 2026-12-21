@@ -112,4 +112,16 @@ class KeyMappingTest {
         assertEquals((-127).toByte(), r[2])
         assertEquals(127.toByte(), r[3])
     }
+
+    @Test
+    fun brightnessPcKeysMapToConsumerHidUsagesAndRoundTripOverWifiInput() {
+        assertEquals(HidAction.Consumer(0x006F), HidKeyMap.forPcKeyAction(PcKey.BRIGHTNESS_UP))
+        assertEquals(HidAction.Consumer(0x0070), HidKeyMap.forPcKeyAction(PcKey.BRIGHTNESS_DOWN))
+        assertEquals(HidAction.Keyboard(0x29, 0), HidKeyMap.forPcKeyAction(PcKey.ESCAPE))
+
+        val upLine = WifiInputProtocol.encode(WifiInputMessage.PcKeyMsg(PcKey.BRIGHTNESS_UP))
+        val downLine = WifiInputProtocol.encode(WifiInputMessage.PcKeyMsg(PcKey.BRIGHTNESS_DOWN))
+        assertEquals(WifiInputMessage.PcKeyMsg(PcKey.BRIGHTNESS_UP), WifiInputProtocol.parse(upLine))
+        assertEquals(WifiInputMessage.PcKeyMsg(PcKey.BRIGHTNESS_DOWN), WifiInputProtocol.parse(downLine))
+    }
 }

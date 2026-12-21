@@ -196,11 +196,29 @@ class RemoteInputAccessibilityService : AccessibilityService(), InputEventSink {
                 PcKey.CTRL_A -> selectAllFocused()
                 PcKey.PAGE_UP -> performSwipeScroll(3)
                 PcKey.PAGE_DOWN -> performSwipeScroll(-3)
+                PcKey.BRIGHTNESS_UP -> adjustSystemBrightness(26)
+                PcKey.BRIGHTNESS_DOWN -> adjustSystemBrightness(-26)
                 else -> {
                     val hid = HidKeyMap.forPcKey(key)
                     handleDecodedHid(HidUsageDecoder.decode(hid.modifier, hid.usage))
                 }
             }
+        }
+    }
+
+    private fun adjustSystemBrightness(delta: Int) {
+        if (!Settings.System.canWrite(this)) return
+        try {
+            val cr = contentResolver
+            Settings.System.putInt(
+                cr,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            )
+            val current = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 128)
+            val next = (current + delta).coerceIn(10, 255)
+            Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, next)
+        } catch (_: Exception) {
         }
     }
 

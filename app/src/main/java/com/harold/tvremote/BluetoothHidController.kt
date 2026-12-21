@@ -798,7 +798,7 @@ class BluetoothHidController(
 
     override fun sendPcKey(key: PcKey): SendResult {
         notConnected()?.let { return it }
-        tap(HidKeyMap.forPcKey(key))
+        tap(HidKeyMap.forPcKeyAction(key))
         return SendResult.Ok
     }
 

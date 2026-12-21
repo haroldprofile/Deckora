@@ -63,6 +63,7 @@ fun KeyboardTab(vm: RemoteViewModel) {
     val ctrlOn = (vm.activeModifierBits and HidKeyMap.CTRL) != 0
     val altOn = (vm.activeModifierBits and HidKeyMap.ALT) != 0
     val winOn = (vm.activeModifierBits and HidKeyMap.META) != 0
+    val fnOn = vm.fnLayer
 
     Column(
         modifier = Modifier
@@ -158,13 +159,15 @@ fun KeyboardTab(vm: RemoteViewModel) {
                     modifierKey("Ctrl", ctrlOn) { vm.toggleModifier(PcKey.CTRL) }
                     modifierKey("Alt", altOn) { vm.toggleModifier(PcKey.ALT) }
                     modifierKey("Win", winOn) { vm.toggleModifier(PcKey.WIN) }
+                    modifierKey("Fn", fnOn) { vm.toggleFnLayer() }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Key3D("Release All", Modifier.weight(1f), base = Danger, faceHeight = 42.dp, fontSize = 13.sp) {
+                    Key3D("Release All", Modifier.weight(1f), base = Danger, faceHeight = 48.dp, fontSize = 13.sp) {
                         vm.releaseAllModifiers()
+                        if (vm.fnLayer) vm.toggleFnLayer()
                     }
                     Text(
-                        "Latched modifiers stay held until toggled off or Release All is tapped.",
+                        "Latched modifiers stay held until toggled off. Fn switches top row to F1–F12 & brightness.",
                         color = TextDim,
                         fontSize = 12.sp,
                         modifier = Modifier.weight(1f).align(Alignment.CenterVertically)
@@ -174,9 +177,29 @@ fun KeyboardTab(vm: RemoteViewModel) {
 
             // ----- Compact QWERTY keyboard -----
             Card3D(modifier = Modifier.fillMaxWidth(), cornerRadius = 24.dp) {
-                Text("QWERTY keyboard", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                keyRow(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "⌫")) { key ->
-                    if (key == "⌫") vm.sendPcKey(PcKey.BACKSPACE) else vm.sendChar(key.first())
+                Text(
+                    if (fnOn) "QWERTY keyboard (Fn active)" else "QWERTY keyboard",
+                    color = TextMain,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (fnOn) {
+                    keyRow(listOf("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "⌫")) { key ->
+                        if (key == "⌫") vm.sendPcKey(PcKey.BACKSPACE)
+                        else vm.sendPcKey(PcKey.valueOf(key))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Key3D("F11", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 12.sp) { vm.sendPcKey(PcKey.F11) }
+                        Key3D("F12", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 12.sp) { vm.sendPcKey(PcKey.F12) }
+                        Key3D("☀−", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 13.sp) { vm.sendPcKey(PcKey.BRIGHTNESS_DOWN) }
+                        Key3D("☀+", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 13.sp) { vm.sendPcKey(PcKey.BRIGHTNESS_UP) }
+                        Key3D("Vol−", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 12.sp) { vm.key(RemoteKey.VOL_DOWN) }
+                        Key3D("Vol+", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 12.sp) { vm.key(RemoteKey.VOL_UP) }
+                    }
+                } else {
+                    keyRow(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "⌫")) { key ->
+                        if (key == "⌫") vm.sendPcKey(PcKey.BACKSPACE) else vm.sendChar(key.first())
+                    }
                 }
                 keyRow(listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P")) { key ->
                     vm.sendChar(if (shiftOn) key.first() else key.lowercase().first())
@@ -203,6 +226,20 @@ fun KeyboardTab(vm: RemoteViewModel) {
                 shortcutRow(vm, listOf(PcKey.CTRL_Z, PcKey.CTRL_S, PcKey.CTRL_P, PcKey.CTRL_F))
                 shortcutRow(vm, listOf(PcKey.ALT_TAB, PcKey.WIN_D, PcKey.WIN_L, PcKey.WIN_E))
                 shortcutRow(vm, listOf(PcKey.WIN_SHIFT_S, PcKey.PAGE_UP, PcKey.PAGE_DOWN, PcKey.DELETE))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Key3D("Bright −", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 12.sp) {
+                        vm.sendPcKey(PcKey.BRIGHTNESS_DOWN)
+                    }
+                    Key3D("Bright +", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 12.sp) {
+                        vm.sendPcKey(PcKey.BRIGHTNESS_UP)
+                    }
+                    Key3D("Vol −", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 12.sp) {
+                        vm.key(RemoteKey.VOL_DOWN)
+                    }
+                    Key3D("Vol +", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 12.sp) {
+                        vm.key(RemoteKey.VOL_UP)
+                    }
+                }
             }
         }
 

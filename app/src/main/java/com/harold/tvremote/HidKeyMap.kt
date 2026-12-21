@@ -46,7 +46,9 @@ enum class PcKey(val label: String) {
     F11("F11"),
     F12("F12"),
     CAPS_LOCK("Caps"),
-    MENU_KEY("Menu")
+    MENU_KEY("Menu"),
+    BRIGHTNESS_UP("Bright +"),
+    BRIGHTNESS_DOWN("Bright −")
 }
 
 /** Maps keys and characters to USB HID usages. Pure logic, no Bluetooth calls. */
@@ -128,6 +130,14 @@ object HidKeyMap {
         PcKey.F12 -> HidAction.Keyboard(0x45)
         PcKey.CAPS_LOCK -> HidAction.Keyboard(0x39)
         PcKey.MENU_KEY -> HidAction.Keyboard(0x65)
+        PcKey.BRIGHTNESS_UP, PcKey.BRIGHTNESS_DOWN -> HidAction.Keyboard(0x00)
+    }
+
+    /** Maps [PcKey] to either a Keyboard HID usage or a Consumer Control HID usage (e.g. brightness). */
+    fun forPcKeyAction(key: PcKey): HidAction = when (key) {
+        PcKey.BRIGHTNESS_UP -> HidAction.Consumer(0x006F)   // Display Brightness Increment
+        PcKey.BRIGHTNESS_DOWN -> HidAction.Consumer(0x0070) // Display Brightness Decrement
+        else -> forPcKey(key)
     }
 
     /** Builds a 4-byte HID mouse report: [buttons, dx, dy, wheel]. */

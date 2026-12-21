@@ -194,6 +194,12 @@ fun TouchpadTabFullScreen(vm: RemoteViewModel) {
             mediaKey("Mute", Modifier.weight(1f)) { vm.key(RemoteKey.MUTE) }
             mediaKey("Vol +", Modifier.weight(1f)) { vm.key(RemoteKey.VOL_UP) }
         }
+        if (pcInput) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                mediaKey("Bright −", Modifier.weight(1f)) { vm.sendPcKey(PcKey.BRIGHTNESS_DOWN) }
+                mediaKey("Bright +", Modifier.weight(1f)) { vm.sendPcKey(PcKey.BRIGHTNESS_UP) }
+            }
+        }
     }
 }
 

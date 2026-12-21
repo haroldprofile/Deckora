@@ -307,5 +307,15 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
                 vm.key(RemoteKey.VOL_UP)
             }
         }
+        if (pcInput) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Key3D("Bright −", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 13.sp) {
+                    vm.sendPcKey(PcKey.BRIGHTNESS_DOWN)
+                }
+                Key3D("Bright +", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 13.sp) {
+                    vm.sendPcKey(PcKey.BRIGHTNESS_UP)
+                }
+            }
+        }
     }
 }

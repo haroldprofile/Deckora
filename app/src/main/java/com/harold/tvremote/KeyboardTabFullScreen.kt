@@ -560,12 +560,14 @@ fun KeyboardTabFullScreen(vm: RemoteViewModel) {
                         else -> vm.sendPcKey(PcKey.valueOf(key))
                     }
                 }
-                fnKeyRow(listOf("Ctrl", "Win", "Alt", "Space")) { key ->
+                fnKeyRow(listOf("Ctrl", "Win", "Alt", "Space", "☀−", "☀+")) { key ->
                     when (key) {
                         "Ctrl" -> vm.toggleModifier(PcKey.CTRL)
                         "Win" -> vm.toggleModifier(PcKey.WIN)
                         "Alt" -> vm.toggleModifier(PcKey.ALT)
                         "Space" -> vm.sendChar(' ')
+                        "☀−" -> vm.sendPcKey(PcKey.BRIGHTNESS_DOWN)
+                        "☀+" -> vm.sendPcKey(PcKey.BRIGHTNESS_UP)
                     }
                 }
             } else {

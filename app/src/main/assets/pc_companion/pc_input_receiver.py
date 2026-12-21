@@ -676,7 +676,11 @@ def dispatch_input_message(msg: dict, backend):
             backend.send_text(txt, 0)
     elif msg_type == "pc_key":
         pc_key = str(msg.get("pcKey", ""))
-        if pc_key in PC_KEY_MAP:
+        if pc_key == "BRIGHTNESS_UP":
+            _adjust_pc_brightness(10)
+        elif pc_key == "BRIGHTNESS_DOWN":
+            _adjust_pc_brightness(-10)
+        elif pc_key in PC_KEY_MAP:
             mods, usage = PC_KEY_MAP[pc_key]
             backend.send_combo(mods, usage)
     elif msg_type == "key":
@@ -687,6 +691,29 @@ def dispatch_input_message(msg: dict, backend):
             digit = rkey.replace("DIGIT_", "", 1)
             if len(digit) == 1 and digit.isdigit():
                 backend.send_text(digit, 0)
+
+
+def _adjust_pc_brightness(delta: int) -> None:
+    """Adjusts laptop/display brightness by delta (-100..100) without blocking input."""
+    if sys.platform != "win32":
+        return
+
+    def _run():
+        try:
+            ps = (
+                "$b = (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness; "
+                f"if ($null -ne $b) {{ $n = [Math]::Max(5, [Math]::Min(100, [int]$b + ({int(delta)}))); "
+                "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, $n) | Out-Null }"
+            )
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 # ---- R4 Clipboard, Screenshot & File Transfer Helpers ----
