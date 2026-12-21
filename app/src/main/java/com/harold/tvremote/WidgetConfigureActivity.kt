@@ -109,7 +109,7 @@ private fun WidgetConfigureScreen(
                             label = style.label,
                             modifier = Modifier.weight(1f),
                             base = if (selectedStyle == style) Accent else KeyBase,
-                            faceHeight = 42.dp,
+                            faceHeight = 48.dp,
                             fontSize = 12.sp
                         ) { selectedStyle = style }
                     }
@@ -132,10 +132,10 @@ private fun WidgetConfigureScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(GlassSurfaceElevated, RoundedCornerShape(16.dp))
+                                .background(PanelElevated, RoundedCornerShape(16.dp))
                                 .border(
                                     width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) DpadGlow else GlassBorder,
+                                    color = if (selected) Accent else BorderSubtle,
                                     shape = RoundedCornerShape(16.dp)
                                 )
                                 .padding(12.dp),
@@ -147,7 +147,7 @@ private fun WidgetConfigureScreen(
                                 label = if (selected) "Selected" else "Choose",
                                 modifier = Modifier.fillMaxWidth(),
                                 base = if (selected) Accent else KeyBase,
-                                faceHeight = 38.dp,
+                                faceHeight = 48.dp,
                                 fontSize = 13.sp
                             ) { selectedDeviceId = device.id }
                         }

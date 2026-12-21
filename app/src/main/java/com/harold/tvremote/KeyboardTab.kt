@@ -363,14 +363,12 @@ internal fun FullScreenModeSwitcherPill(
     val pillShape = RoundedCornerShape(50)
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
-    val activeTop = resolveKeyFaceTop(palette.accent, palette, Color.White)
-
     Row(
         modifier = modifier
-            .height(32.dp)
+            .height(36.dp)
             .clip(pillShape)
-            .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, GlassSurface)), pillShape)
-            .border(1.dp, GlassBorder, pillShape)
+            .background(PanelElevated, pillShape)
+            .border(1.dp, BorderSubtle, pillShape)
             .padding(2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -387,7 +385,7 @@ internal fun FullScreenModeSwitcherPill(
                     .clip(pillShape)
                     .then(
                         if (selected) {
-                            Modifier.background(Brush.verticalGradient(listOf(activeTop, palette.accent)), pillShape)
+                            Modifier.background(palette.accent, pillShape)
                         } else {
                             Modifier
                         }
@@ -402,7 +400,7 @@ internal fun FullScreenModeSwitcherPill(
             ) {
                 Text(
                     text = label,
-                    color = if (selected) Color.White else TextDim,
+                    color = if (selected) palette.onAccent else TextDim,
                     fontSize = 11.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
@@ -564,15 +562,15 @@ private fun AnalogJoystick3D(
         }
     }
 
-    val ringColor = DpadGlow
-    val wellTop = GlassSurfaceElevated
-    val wellBottom = Panel
+    val ringColor = Accent
+    val wellFill = Panel
+    val shadowTone = DepthShadow
 
     Box(
         modifier = modifier
             .clip(CircleShape)
-            .background(Brush.radialGradient(listOf(wellTop, wellBottom)), CircleShape)
-            .border(1.5.dp, if (active) ringColor else GlassBorder, CircleShape)
+            .background(wellFill, CircleShape)
+            .border(1.5.dp, if (active) ringColor else BorderSubtle, CircleShape)
             .pointerInput(Unit) {
                 val maxRadius = (minOf(size.width, size.height) * 0.34f).coerceAtLeast(12f)
                 detectDragGestures(
@@ -609,16 +607,12 @@ private fun AnalogJoystick3D(
                 style = Stroke(width = 1.5.dp.toPx())
             )
             drawCircle(
-                color = Color.Black.copy(alpha = 0.35f),
+                color = shadowTone.copy(alpha = 0.35f),
                 radius = knobRadius,
-                center = knobCenter + Offset(0f, 3.dp.toPx())
+                center = knobCenter + Offset(0f, 2.dp.toPx())
             )
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.42f), ringColor),
-                    center = knobCenter - Offset(knobRadius * 0.25f, knobRadius * 0.25f),
-                    radius = knobRadius * 1.4f
-                ),
+                color = ringColor,
                 radius = knobRadius,
                 center = knobCenter
             )
@@ -635,8 +629,8 @@ private fun ScrollRail3D(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)), shape)
-            .border(1.dp, DpadGlow.copy(alpha = 0.45f), shape)
+            .background(PanelElevated, shape)
+            .border(1.dp, BorderSubtle, shape)
             .pointerInput(Unit) {
                 val step = 16.dp.toPx()
                 awaitEachGesture {
@@ -661,7 +655,7 @@ private fun ScrollRail3D(
             },
         contentAlignment = Alignment.Center
     ) {
-        Text("⇅", color = DpadGlow, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text("⇅", color = AccentText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     }
 }
 

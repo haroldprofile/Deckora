@@ -201,11 +201,10 @@ private fun CategoryCard3D(
     val context = LocalContext.current
     val shape = RoundedCornerShape(22.dp)
 
-    val faceBase = if (selected) lerp(GlassSurfaceElevated, Accent, if (isDark) 0.22f else 0.12f) else GlassSurface
-    val faceTop = lerp(faceBase, Color.White, if (isDark) 0.08f else 0.30f)
-    val sideColor = lerp(faceBase, Color.Black, if (isDark) 0.50f else 0.16f)
-    val borderColor = if (selected) DpadGlow else GlassBorder
-    val iconColor = if (selected) DpadGlow else TextMain
+    val faceBase = if (selected) PrimaryContainer else Panel
+    val sideColor = DepthShadow
+    val borderColor = if (selected) Accent else BorderSubtle
+    val iconColor = if (selected) OnPrimaryContainer else TextMain
     val cardHeight = 148.dp
 
     Box(modifier = modifier.height(cardHeight + depth)) {
@@ -214,7 +213,7 @@ private fun CategoryCard3D(
                 .fillMaxWidth()
                 .height(cardHeight)
                 .offset(y = depth)
-                .background(sideColor, shape)
+                .background(sideColor.copy(alpha = 0.35f), shape)
         )
         Column(
             modifier = Modifier
@@ -222,7 +221,7 @@ private fun CategoryCard3D(
                 .height(cardHeight)
                 .offset(y = travel)
                 .clip(shape)
-                .background(Brush.verticalGradient(listOf(faceTop, faceBase)), shape)
+                .background(faceBase, shape)
                 .border(if (selected) 1.5.dp else 1.dp, borderColor, shape)
                 .clickable(interactionSource = interaction, indication = null) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -329,8 +328,7 @@ private fun BrandRow3D(
     val shape = RoundedCornerShape(18.dp)
     val rowHeight = 58.dp
 
-    val topColor = lerp(PanelElevated, Color.White, if (isDark) 0.06f else 0.30f)
-    val sideColor = lerp(Panel, Color.Black, if (isDark) 0.45f else 0.20f)
+    val sideColor = DepthShadow
 
     Box(modifier = Modifier.fillMaxWidth().height(rowHeight + depth)) {
         Box(
@@ -338,7 +336,7 @@ private fun BrandRow3D(
                 .fillMaxWidth()
                 .height(rowHeight)
                 .offset(y = depth)
-                .background(sideColor, shape)
+                .background(sideColor.copy(alpha = 0.30f), shape)
         )
         Row(
             modifier = Modifier
@@ -346,8 +344,8 @@ private fun BrandRow3D(
                 .height(rowHeight)
                 .offset(y = travel)
                 .clip(shape)
-                .background(Brush.verticalGradient(listOf(topColor, Panel)), shape)
-                .border(1.dp, RimHighlight, shape)
+                .background(Panel, shape)
+                .border(1.dp, BorderSubtle, shape)
                 .clickable(interactionSource = interaction, indication = null) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     Haptics.vibrateTap(context)

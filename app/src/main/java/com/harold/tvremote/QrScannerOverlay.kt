@@ -500,7 +500,7 @@ fun QrScannerOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
-                .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom)))
+                .background(palette.bgTop)
                 .statusBarsPadding()
                 .imePadding()
         ) {

@@ -140,16 +140,16 @@ private fun TouchpadSurfaceLayout(vm: RemoteViewModel, fullScreen: Boolean) {
             }
         }
 
-        // ----- Flexible Frosted Glass Trackpad surface (weight(1f) ONLY) -----
+        // ----- Flexible Solid Material 3 Trackpad surface (weight(1f) ONLY) -----
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .clip(padShape)
-                .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)), padShape)
+                .background(Panel, padShape)
                 .border(
                     width = if (vm.dragLock) 1.5.dp else 1.dp,
-                    color = if (vm.dragLock) DpadGlow else GlassBorder,
+                    color = if (vm.dragLock) Accent else BorderSubtle,
                     shape = padShape
                 )
                 .pointerInput(cursorMode, pcInput) {

@@ -302,17 +302,17 @@ fun FullScreenKeyboardTouchpad(vm: RemoteViewModel) {
                 }
             }
 
-            // Right pane: Frosted-glass Landscape Touchpad Surface
+            // Right pane: Solid Material 3 Landscape Touchpad Surface
             Box(
                 modifier = Modifier
                     .weight(0.46f)
                     .fillMaxHeight()
                     .clipToBounds()
                     .clip(padShape)
-                    .background(Brush.verticalGradient(listOf(GlassSurfaceElevated, Panel)), padShape)
+                    .background(Panel, padShape)
                     .border(
                         width = if (vm.dragLock) 1.5.dp else 1.dp,
-                        color = if (vm.dragLock) DpadGlow else GlassBorder,
+                        color = if (vm.dragLock) Accent else BorderSubtle,
                         shape = padShape
                     )
                     .pointerInput(pcInput) {
