@@ -516,6 +516,7 @@ class BluetoothHidController(
     @Volatile private var device: BluetoothDevice? = null
     @Volatile private var linked = false
     @Volatile private var closed = false
+    @Volatile private var registeredOk = false
 
     private fun postStatus(msg: String) {
         main.post { if (!closed) onStatus?.invoke(msg) }
@@ -529,6 +530,7 @@ class BluetoothHidController(
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             if (closed) return
+            if (registered) registeredOk = true
             step(if (registered) "app registered" else "app NOT registered (another app may hold the HID profile)")
             if (registered) {
                 if (address.isBlank()) {
@@ -610,19 +612,28 @@ class BluetoothHidController(
         main.postDelayed({ tryLink(attempt + 1) }, 4000)
     }
 
-    private fun registerHidApp(h: BluetoothHidDevice, retryOnFail: Boolean) {
+    private fun registerHidApp(h: BluetoothHidDevice, retriesLeft: Int) {
         if (closed) return
         val sdp = BluetoothHidDeviceAppSdpSettings(
             "TV Remote", "Phone as TV remote", "TvRemote",
             BluetoothHidDevice.SUBCLASS1_COMBO, HidKeyMap.descriptor(withMouse)
         )
-        if (!h.registerApp(sdp, null, null, executor, callback)) {
-            if (retryOnFail) {
-                try { h.unregisterApp() } catch (_: Exception) {}
-                main.postDelayed({ registerHidApp(h, retryOnFail = false) }, 400)
-            } else {
-                postStatus(BluetoothSupport.UNSUPPORTED)
-            }
+        val ok = h.registerApp(sdp, null, null, executor, callback)
+        step("registerApp returned $ok (retries left $retriesLeft)")
+        if (ok) {
+            // Some phones accept the call but never answer.
+            main.postDelayed({
+                if (!closed && !registeredOk) postStatus(
+                    "Failed: Android never confirmed the Bluetooth keyboard. Turn Bluetooth off and on, close other Bluetooth keyboard apps, then connect again."
+                )
+            }, 8000)
+            return
+        }
+        if (retriesLeft > 0) {
+            try { h.unregisterApp() } catch (_: Exception) {}
+            main.postDelayed({ registerHidApp(h, retriesLeft - 1) }, 1000)
+        } else {
+            postStatus(BluetoothSupport.UNSUPPORTED)
         }
     }
 
@@ -631,7 +642,7 @@ class BluetoothHidController(
             val h = proxy as BluetoothHidDevice
             hid = h
             step("HID service ready, registering")
-            registerHidApp(h, retryOnFail = true)
+            registerHidApp(h, retriesLeft = 3)
         }
 
         override fun onServiceDisconnected(profile: Int) {
