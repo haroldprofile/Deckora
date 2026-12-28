@@ -1,7 +1,7 @@
 package com.harold.tvremote
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -97,7 +97,7 @@ fun Key3D(
     modifier: Modifier = Modifier,
     base: Color = Color.Unspecified,
     faceHeight: Dp = 52.dp,
-    shape: Shape = RoundedCornerShape(14.dp),
+    shape: Shape = RoundedCornerShape(18.dp),
     fontSize: TextUnit = 15.sp,
     enabled: Boolean = true,
     onClick: () -> Unit
@@ -107,8 +107,8 @@ fun Key3D(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.96f else 1f,
-        animationSpec = tween(durationMillis = 150),
+        targetValue = if (pressed && enabled) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
         label = "keyPressScale"
     )
     val haptic = LocalHapticFeedback.current
@@ -167,7 +167,7 @@ fun Key3D(
 @Composable
 fun Card3D(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 24.dp,
     elevated: Boolean = false,
     accentBorder: Color? = null,
     contentPadding: PaddingValues = PaddingValues(16.dp),

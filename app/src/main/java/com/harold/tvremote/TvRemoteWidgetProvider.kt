@@ -172,23 +172,19 @@ class TvRemoteWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_tv_remote)
             val bgRes = when (style) {
                 WidgetStyle.LIGHT -> R.drawable.widget_bg_light
-                WidgetStyle.DARK -> R.drawable.widget_bg_dark
-                WidgetStyle.GLASSMORPHISM -> R.drawable.widget_bg_glass
+                WidgetStyle.DARK, WidgetStyle.GLASSMORPHISM -> R.drawable.widget_bg_dark
             }
             val btnRes = when (style) {
                 WidgetStyle.LIGHT -> R.drawable.widget_btn_light
-                WidgetStyle.DARK -> R.drawable.widget_btn_dark
-                WidgetStyle.GLASSMORPHISM -> R.drawable.widget_btn_glass
+                WidgetStyle.DARK, WidgetStyle.GLASSMORPHISM -> R.drawable.widget_btn_dark
             }
             val titleColor = when (style) {
                 WidgetStyle.LIGHT -> Color.parseColor("#172033")
-                WidgetStyle.DARK -> Color.parseColor("#F1F3F8")
-                WidgetStyle.GLASSMORPHISM -> Color.WHITE
+                WidgetStyle.DARK, WidgetStyle.GLASSMORPHISM -> Color.parseColor("#F1F3F8")
             }
             val subtitleColor = when (style) {
                 WidgetStyle.LIGHT -> Color.parseColor("#56627C")
-                WidgetStyle.DARK -> Color.parseColor("#A6AEC6")
-                WidgetStyle.GLASSMORPHISM -> Color.parseColor("#E6FFFFFF")
+                WidgetStyle.DARK, WidgetStyle.GLASSMORPHISM -> Color.parseColor("#A6AEC6")
             }
 
             views.setInt(R.id.widget_root, "setBackgroundResource", bgRes)

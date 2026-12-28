@@ -401,7 +401,7 @@ class HybridIrTransmitter(context: Context) : IrTransmitter {
 
     fun hasBuiltInEmitter(): Boolean = builtIn.hasEmitter()
 
-    override fun lastError(): String? = usb.lastError()
+    override fun lastError(): String? = builtIn.lastError() ?: usb.lastError()
 
     override fun transmit(frequencyHz: Int, pattern: IntArray): Boolean {
         if (builtIn.hasEmitter()) {

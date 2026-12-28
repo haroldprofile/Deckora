@@ -2257,6 +2257,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private fun refreshHomeWidgets() {
         try {
             TvRemoteWidgetProvider.refreshAll(ctx)
+            CustomRemoteWidgetProvider.updateAllWidgets(ctx)
         } catch (_: RuntimeException) {
         }
     }
@@ -2374,6 +2375,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             }
             store.saveCustomIrRemotes(customIrRemotes.toList())
             selectCustomIrRemote(imported.first().id)
+            if (irTransmitter.hasEmitter() && connectionMode != ConnectionMode.IR) {
+                selectMode(ConnectionMode.IR)
+            }
             refreshHomeWidgets()
         }
         return result

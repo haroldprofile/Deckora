@@ -2,7 +2,9 @@ package com.harold.tvremote
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -151,10 +153,10 @@ val DeckoraTypography = Typography(
 )
 
 val DeckoraShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Immutable
@@ -419,6 +421,7 @@ internal fun wcagContrastRatio(foreground: Color, background: Color): Double {
     return (bright + 0.05) / (dark + 0.05)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DeckoraTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -427,8 +430,9 @@ fun DeckoraTheme(
     val palette = if (darkTheme) DarkTvPalette else LightTvPalette
     val colorScheme = if (darkTheme) DeckoraDarkColorScheme else DeckoraLightColorScheme
     CompositionLocalProvider(LocalTvPalette provides palette) {
-        MaterialTheme(
+        MaterialExpressiveTheme(
             colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive(),
             typography = DeckoraTypography,
             shapes = DeckoraShapes,
             content = content

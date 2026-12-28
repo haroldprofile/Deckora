@@ -6,12 +6,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,6 +84,8 @@ fun IrReplicateDialog(
     var showImportDialog by remember { mutableStateOf(false) }
     var importJsonText by remember { mutableStateOf("") }
     var importError by remember { mutableStateOf<String?>(null) }
+    var qrSharePayload by remember { mutableStateOf<String?>(null) }
+    var qrShareTitle by remember { mutableStateOf("") }
 
     LaunchedEffect(vm.lastCapturedSignal) {
         val captured = vm.lastCapturedSignal ?: return@LaunchedEffect
@@ -194,6 +199,62 @@ fun IrReplicateDialog(
         } catch (e: Exception) {
             feedback = "Could not read file: ${e.message}"
         }
+    }
+
+    if (qrSharePayload != null) {
+        val qrMatrix = remember(qrSharePayload) {
+            QrCode.encodeMatrix(qrSharePayload!!, maxVersion = 20)
+        }
+        AlertDialog(
+            onDismissRequest = { qrSharePayload = null },
+            modifier = Modifier
+                .graphicsLayer { rotationZ = if (rotate180) 180f else 0f }
+                .border(1.dp, BorderSubtle, RoundedCornerShape(28.dp)),
+            containerColor = PanelElevated,
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Share via QR (Offline)", color = TextMain, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Scan with Deckora's QR Scanner on another phone to import \"$qrShareTitle\".",
+                        color = TextDim,
+                        fontSize = 12.sp
+                    )
+                    if (qrMatrix != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(220.dp)
+                                .background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(16.dp))
+                                .padding(12.dp)
+                        ) {
+                            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                val cell = size.minDimension / qrMatrix.size
+                                for (y in 0 until qrMatrix.size) {
+                                    for (x in 0 until qrMatrix.size) {
+                                        if (qrMatrix.get(x, y)) {
+                                            drawRect(
+                                                color = androidx.compose.ui.graphics.Color.Black,
+                                                topLeft = androidx.compose.ui.geometry.Offset(x * cell, y * cell),
+                                                size = androidx.compose.ui.geometry.Size(cell + 0.5f, cell + 0.5f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { qrSharePayload = null }) {
+                    Text("Done", color = AccentText, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 
     if (showImportDialog) {
@@ -581,21 +642,29 @@ fun IrReplicateDialog(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Key3D("Export JSON", Modifier.weight(1f), faceHeight = 38.dp, fontSize = 12.sp) {
-                        val json = vm.exportCustomIrRemote(buildWorkingRemote())
+                    Key3D("Share .deckora", Modifier.weight(1.2f), base = Accent, faceHeight = 48.dp, fontSize = 12.sp) {
+                        val working = buildWorkingRemote()
+                        val json = vm.exportCustomIrRemote(working)
                         clipboard.setText(AnnotatedString(json))
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/json"
-                            putExtra(Intent.EXTRA_TEXT, json)
-                            putExtra(Intent.EXTRA_SUBJECT, "${remoteName.ifBlank { "Custom IR" }}.json")
-                        }
                         try {
-                            context.startActivity(Intent.createChooser(shareIntent, "Export custom IR JSON"))
-                        } catch (_: RuntimeException) {
+                            val shareIntent = CustomIrFileShare.createShareIntent(context, working)
+                            context.startActivity(Intent.createChooser(shareIntent, "Share ${working.name}.deckora"))
+                            feedback = "Sharing ${working.name}.deckora (also copied JSON)."
+                        } catch (e: RuntimeException) {
+                            feedback = "Could not open share sheet: ${e.message}"
                         }
-                        feedback = "Copied JSON to clipboard and opened share sheet."
                     }
-                    Key3D("Import JSON / .ir", Modifier.weight(1f), faceHeight = 38.dp, fontSize = 12.sp) {
+                    Key3D("QR", Modifier.width(64.dp), faceHeight = 48.dp, fontSize = 12.sp) {
+                        val working = buildWorkingRemote()
+                        val payload = CustomIrQrCodec.encodeToQrPayload(working)
+                        if (payload != null) {
+                            qrShareTitle = working.name
+                            qrSharePayload = payload
+                        } else {
+                            feedback = "Remote is too large for a single QR code. Use Share .deckora instead."
+                        }
+                    }
+                    Key3D("Import", Modifier.weight(1f), faceHeight = 48.dp, fontSize = 12.sp) {
                         importError = null
                         showImportDialog = true
                     }

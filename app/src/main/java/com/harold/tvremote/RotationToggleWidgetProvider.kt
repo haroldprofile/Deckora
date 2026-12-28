@@ -51,7 +51,7 @@ class RotationToggleWidgetProvider : AppWidgetProvider() {
             val store = AppStore(context)
             val isOn = store.forceRotate180
 
-            val bgRes = if (isOn) R.drawable.widget_bg_glass_on else R.drawable.widget_bg_glass_off
+            val bgRes = if (isOn) R.drawable.widget_bg_dark else R.drawable.widget_bg_light
             val iconRes = if (isOn) R.drawable.widget_ic_rotate_on else R.drawable.widget_ic_rotate_off
             val tint = if (isOn) ICON_ON_COLOR else ICON_OFF_COLOR
 

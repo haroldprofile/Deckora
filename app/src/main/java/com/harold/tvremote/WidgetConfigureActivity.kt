@@ -90,7 +90,9 @@ private fun WidgetConfigureScreen(
     onOpenApp: () -> Unit
 ) {
     var selectedDeviceId by remember { mutableStateOf(initialDeviceId) }
-    var selectedStyle by remember { mutableStateOf(initialStyle) }
+    var selectedStyle by remember {
+        mutableStateOf(if (initialStyle == WidgetStyle.LIGHT) WidgetStyle.LIGHT else WidgetStyle.DARK)
+    }
 
     GlassScaffoldBackground {
         Column(
@@ -104,7 +106,7 @@ private fun WidgetConfigureScreen(
 
             SectionCardPublic("Appearance") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    WidgetStyle.values().forEach { style ->
+                    WidgetStyle.selectableStyles.forEach { style ->
                         Key3D(
                             label = style.label,
                             modifier = Modifier.weight(1f),

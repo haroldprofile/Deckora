@@ -391,7 +391,8 @@ private fun startCameraScanner(
 @Composable
 fun QrScannerOverlay(
     onParsed: (PcPairingQrPayload) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onCustomIrQr: ((String) -> Unit)? = null
 ) {
     val ctx = LocalContext.current
     val rotate180 = LocalRotateUi180.current
@@ -465,12 +466,19 @@ fun QrScannerOverlay(
                 },
                 onFlashSupport = { hasFlash = it },
                 onQrDecoded = { raw ->
-                    val parsed = PcPairingQrCodec.parse(raw)
-                    if (parsed != null) {
-                        deliverPayload(parsed)
+                    if (onCustomIrQr != null && CustomIrQrCodec.isQrPayload(raw)) {
+                        if (holder.delivered.compareAndSet(false, true)) {
+                            holder.release()
+                            onCustomIrQr(raw)
+                        }
                     } else {
-                        isErrorStatus = true
-                        cameraStatus = "Scanned QR is not a valid TvRemote pairing URI."
+                        val parsed = PcPairingQrCodec.parse(raw)
+                        if (parsed != null) {
+                            deliverPayload(parsed)
+                        } else {
+                            isErrorStatus = true
+                            cameraStatus = "Scanned QR is not a valid Deckora pairing or remote code."
+                        }
                     }
                 }
             )

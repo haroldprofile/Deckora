@@ -1,6 +1,7 @@
 package com.harold.tvremote
 
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -78,9 +79,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
+    private val pendingSharedRemoteRaw = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        handleIncomingRemoteIntent(intent)
         setContent {
             val vm: RemoteViewModel = viewModel()
             val systemDark = isSystemInDarkTheme()
@@ -101,8 +105,25 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                TvRemoteApp(vm)
+                TvRemoteApp(
+                    vm = vm,
+                    incomingRemoteRaw = pendingSharedRemoteRaw.value,
+                    onConsumeIncomingRemote = { pendingSharedRemoteRaw.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingRemoteIntent(intent)
+    }
+
+    private fun handleIncomingRemoteIntent(incoming: Intent?) {
+        val raw = CustomIrFileShare.extractSharedRemoteContent(this, incoming)
+        if (!raw.isNullOrBlank()) {
+            pendingSharedRemoteRaw.value = raw
         }
     }
 }
@@ -165,13 +186,35 @@ fun DeckoraTopTabStripContent(
 }
 
 @Composable
-fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
+fun TvRemoteApp(
+    vm: RemoteViewModel = viewModel(),
+    incomingRemoteRaw: String? = null,
+    onConsumeIncomingRemote: () -> Unit = {}
+) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var activeOverlay by rememberSaveable { mutableStateOf("") } // "", "devices", "settings"
     var touchpadSubMode by rememberSaveable { mutableStateOf(0) } // 0 = Touchpad, 1 = Keyboard
     var showQrScanner by remember { mutableStateOf(false) }
+    var pendingPreviewRemotes by remember { mutableStateOf<List<CustomIrRemote>?>(null) }
+    var pendingImportError by remember { mutableStateOf<String?>(null) }
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    if (incomingRemoteRaw != null) {
+        val parsed = remember(incomingRemoteRaw) {
+            CustomIrFileShare.parseIncomingRemotes(incomingRemoteRaw)
+        }
+        SideEffect {
+            parsed.onSuccess { list ->
+                pendingPreviewRemotes = list
+                pendingImportError = null
+            }.onFailure { err ->
+                pendingPreviewRemotes = null
+                pendingImportError = err.message ?: "Could not parse shared Deckora remote."
+            }
+            onConsumeIncomingRemote()
+        }
+    }
 
     val isFullScreen = vm.fullScreenMode != FullScreenMode.NONE
     val landscapeFullScreen = isLandscapeFullScreenMode(vm.fullScreenMode)
@@ -301,7 +344,88 @@ fun TvRemoteApp(vm: RemoteViewModel = viewModel()) {
                             showQrScanner = false
                             vm.applyPairingQrPayload(payload)
                         },
-                        onDismiss = { showQrScanner = false }
+                        onDismiss = { showQrScanner = false },
+                        onCustomIrQr = { rawQr ->
+                            showQrScanner = false
+                            CustomIrQrCodec.decodeFromQrPayload(rawQr)
+                                .onSuccess { list ->
+                                    pendingPreviewRemotes = list
+                                    pendingImportError = null
+                                }
+                                .onFailure { err ->
+                                    pendingImportError = err.message ?: "Invalid Deckora IR QR code."
+                                }
+                        }
+                    )
+                }
+                if (!pendingPreviewRemotes.isNullOrEmpty() || pendingImportError != null) {
+                    val list = pendingPreviewRemotes.orEmpty()
+                    AlertDialog(
+                        onDismissRequest = {
+                            pendingPreviewRemotes = null
+                            pendingImportError = null
+                        },
+                        modifier = Modifier.border(1.dp, BorderSubtle, RoundedCornerShape(28.dp)),
+                        containerColor = PanelElevated,
+                        shape = RoundedCornerShape(28.dp),
+                        title = {
+                            Text(
+                                text = if (list.isNotEmpty()) "Import Custom Remote" else "Import Failed",
+                                color = TextMain,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (list.isNotEmpty()) {
+                                    list.forEach { remote ->
+                                        Text(
+                                            text = "${remote.name} (${remote.applianceType}) · ${remote.buttons.size} buttons",
+                                            color = TextMain,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Text(
+                                        text = "Tap Import to add this remote and switch to IR control.",
+                                        color = TextDim,
+                                        fontSize = 12.sp
+                                    )
+                                } else {
+                                    Text(
+                                        text = pendingImportError.orEmpty(),
+                                        color = DangerText,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            if (list.isNotEmpty()) {
+                                Key3D(
+                                    label = "Import",
+                                    modifier = Modifier.width(108.dp),
+                                    base = Accent,
+                                    faceHeight = 48.dp,
+                                    fontSize = 14.sp
+                                ) {
+                                    val json = CustomIrCodec.exportRemotes(list)
+                                    vm.importCustomIrRemotes(json)
+                                    pendingPreviewRemotes = null
+                                    pendingImportError = null
+                                    tab = 0
+                                    activeOverlay = ""
+                                }
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                pendingPreviewRemotes = null
+                                pendingImportError = null
+                            }) {
+                                Text("Close", color = TextDim)
+                            }
+                        }
                     )
                 }
                 Box(

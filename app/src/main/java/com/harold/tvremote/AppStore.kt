@@ -332,6 +332,17 @@ class AppStore(context: Context) {
         prefs.edit().remove("widget_config_$appWidgetId").apply()
     }
 
+    fun saveCustomRemoteWidgetConfig(config: WidgetConfig) {
+        prefs.edit().putString("custom_widget_config_${config.appWidgetId}", WidgetConfigCodec.encode(config)).apply()
+    }
+
+    fun loadCustomRemoteWidgetConfig(appWidgetId: Int): WidgetConfig? =
+        WidgetConfigCodec.decode(appWidgetId, prefs.getString("custom_widget_config_$appWidgetId", null))
+
+    fun removeCustomRemoteWidgetConfig(appWidgetId: Int) {
+        prefs.edit().remove("custom_widget_config_$appWidgetId").apply()
+    }
+
     companion object {
         fun resolveConnectionMode(storedMode: String?, legacyBtMode: Boolean): ConnectionMode =
             ConnectionMode.values().firstOrNull { it.name == storedMode }

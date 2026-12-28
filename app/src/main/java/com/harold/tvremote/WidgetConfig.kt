@@ -5,7 +5,11 @@ import org.json.JSONObject
 enum class WidgetStyle(val label: String) {
     LIGHT("Light"),
     DARK("Dark"),
-    GLASSMORPHISM("Glassmorphism")
+    GLASSMORPHISM("Dark");
+
+    companion object {
+        val selectableStyles: List<WidgetStyle> = listOf(LIGHT, DARK)
+    }
 }
 
 enum class WidgetAction(val label: String, val remoteKey: RemoteKey) {

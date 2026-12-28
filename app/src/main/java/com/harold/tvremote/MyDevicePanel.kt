@@ -391,7 +391,7 @@ private fun QuickControlCard(vm: RemoteViewModel) {
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WidgetStyle.values().forEach { candidate ->
+                WidgetStyle.selectableStyles.forEach { candidate ->
                     Key3D(
                         label = candidate.label,
                         modifier = Modifier.weight(1f),

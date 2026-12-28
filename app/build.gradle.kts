@@ -1,20 +1,21 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 // The release workflow passes these in from the git tag (v1.2.0 -> 1.2.0).
-val vName = (project.findProperty("versionName") as String?) ?: "1.7.0"
-val vCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 7
+val vName = (project.findProperty("versionName") as String?) ?: "3.3.0"
+val vCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 10
 
 android {
     namespace = "com.harold.tvremote"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.harold.deckora"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
         versionCode = vCode
         versionName = vName
     }
@@ -52,9 +53,6 @@ android {
     buildFeatures {
         compose = true
     }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.14"
-    }
     lint {
         checkReleaseBuilds = false
         abortOnError = false
@@ -62,13 +60,13 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.activity:activity-compose:1.9.1")
-    implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation(platform("androidx.compose:compose-bom:2025.05.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.4")
+    implementation("androidx.compose.material3:material3:1.4.0-alpha15")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.4.1")
 
