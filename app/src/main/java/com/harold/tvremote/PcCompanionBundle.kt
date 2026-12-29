@@ -14,6 +14,8 @@ import java.util.zip.ZipOutputStream
 object PcCompanionBundle {
 
     val COMPANION_FILES: List<String> = listOf(
+        "Start-Deckora-Companion.bat",
+        "deckora_companion.py",
         "Start-TvRemote-Input.bat",
         "pc_input_receiver.py",
         "pc_media_helper.py",

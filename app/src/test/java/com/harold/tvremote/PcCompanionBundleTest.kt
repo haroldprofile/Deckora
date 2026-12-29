@@ -53,6 +53,8 @@ class PcCompanionBundleTest {
     @Test
     fun assetsMatchToolsDirectoryByteForByte() {
         val expectedFiles = listOf(
+            "Start-Deckora-Companion.bat",
+            "deckora_companion.py",
             "Start-TvRemote-Input.bat",
             "pc_input_receiver.py",
             "pc_media_helper.py",

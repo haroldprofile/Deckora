@@ -98,72 +98,62 @@ class MjpegHttpServer(
                 "Content-Length: $contentLength\r\n\r\n"
 
         fun indexHtml(): String =
-            """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Deckora PC Hub</title>
-<style>
-:root{--bg:radial-gradient(circle at top,#132a3e,#090f1d 65%);--text:#e2e8f0;--muted:#94a3b8;--glass:rgba(30,41,59,.68);--glass-border:rgba(148,163,184,.24);--pill-bg:rgba(15,23,42,.65);--stage-bg:rgba(2,6,23,.85);--btn-bg:rgba(30,41,59,.78);--btn-hover:rgba(38,53,77,.92);--btn-fg:#f1f5f9;--btn-shadow:#0b1220;--accent-bg:rgba(19,78,74,.82);--accent-fg:#ccfbf1;--code-fg:#5eead4}
-@media (prefers-color-scheme:light){:root{--bg:radial-gradient(circle at top,#e0f2fe,#f1f5f9 65%);--text:#0f172a;--muted:#475569;--glass:rgba(255,255,255,.72);--glass-border:rgba(15,23,42,.14);--pill-bg:rgba(241,245,249,.82);--stage-bg:rgba(15,23,42,.92);--btn-bg:rgba(255,255,255,.86);--btn-hover:rgba(241,245,249,.98);--btn-fg:#0f172a;--btn-shadow:#cbd5e1;--accent-bg:rgba(204,251,241,.92);--accent-fg:#115e59;--code-fg:#0f766e}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:18px;gap:14px}
-.bar{width:100%;max-width:980px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--glass-border);border-radius:16px;padding:12px 16px;box-shadow:0 10px 26px rgba(0,0,0,.22)}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px}
-.dot{width:10px;height:10px;border-radius:999px;background:#22c55e;box-shadow:0 0 10px #22c55e}
-.pill{font-size:12px;padding:4px 10px;border-radius:999px;background:var(--pill-bg);border:1px solid var(--glass-border);color:var(--muted)}
-.stage{width:100%;max-width:980px;background:var(--stage-bg);border:1px solid var(--glass-border);border-radius:18px;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:360px;box-shadow:0 16px 40px rgba(0,0,0,.35)}
-.stage img{width:100%;max-height:72vh;object-fit:contain;display:block}
-.controls{width:100%;max-width:980px;display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
-.control-group{width:100%;max-width:980px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--glass-border);border-radius:14px;padding:8px 12px}
+            WebHubTheme.head(
+                title = "Deckora PC Hub",
+                extraCss = """
+.stage{width:100%;background:var(--stage);border:1px solid var(--border);border-radius:24px;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:340px}
+.stage img{width:100%;max-height:70vh;object-fit:contain;display:block}
 .group-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-right:4px}
-button,a.btn{appearance:none;border:1px solid var(--glass-border);background:var(--btn-bg);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:var(--btn-fg);padding:10px 16px;border-radius:12px;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none;transition:transform .08s,border-color .15s,background .15s;box-shadow:0 4px 0 var(--btn-shadow)}
-button.sm{padding:7px 12px;font-size:12px;border-radius:10px}
-button:hover,a.btn:hover{border-color:#22a99a;background:var(--btn-hover)}
-button:active,a.btn:active{transform:translateY(2px);box-shadow:0 2px 0 var(--btn-shadow)}
-button.on{background:var(--accent-bg);border-color:#22a99a;color:var(--accent-fg)}
-.hint{font-size:12px;color:var(--muted);text-align:center;max-width:760px}
-code{background:var(--pill-bg);border:1px solid var(--glass-border);padding:2px 6px;border-radius:6px;color:var(--code-fg);font-size:12px}
-</style></head>
-<body>
-<div class="bar">
-  <div class="brand"><span class="dot"></span>Deckora PC Hub</div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <span class="pill" id="camPill">Camera: live</span>
-    <span class="pill" id="fpsPill">0 FPS</span>
-    <span class="pill" id="spkPill">Wi-Fi Speaker: idle</span>
+.hint{font-size:12px;color:var(--muted);line-height:1.5}
+"""
+            ) + """
+<body><div class="shell">
+${WebHubTheme.topBar("/", "<span class=\"pill live\" id=\"camPill\">Camera: live</span><span class=\"pill\" id=\"fpsPill\">0 FPS</span><span class=\"pill\" id=\"spkPill\">Wi-Fi Speaker: idle</span>")}
+<div class="stage" id="stage"><img id="feed" src="/video" alt="Deckora Webcam"/></div>
+<div class="card">
+  <div class="row" id="lensRow"><span class="group-label">Lens</span><button id="btnFlip" class="sm" onclick="cmd('flip')">Flip camera</button></div>
+  <div class="row" id="resRow"><span class="group-label">Quality</span><button id="btnRes" class="sm" onclick="cmd('res')">Resolution: 720p</button></div>
+  <div class="row" id="rotRow">
+    <span class="group-label">Rotate</span>
+    <button class="sm" data-rot="auto" onclick="cmd('rotate',{value:'auto'})">Auto</button>
+    <button class="sm" data-rot="0" onclick="cmd('rotate',{value:'0'})">0&deg;</button>
+    <button class="sm" data-rot="90" onclick="cmd('rotate',{value:'90'})">90&deg;</button>
+    <button class="sm" data-rot="180" onclick="cmd('rotate',{value:'180'})">180&deg;</button>
+    <button class="sm" data-rot="270" onclick="cmd('rotate',{value:'270'})">270&deg;</button>
+    <button class="sm" onclick="cmd('rotate',{value:'plus90'})">+90&deg;</button>
+  </div>
+  <div class="row">
+    <button id="btnTorch" onclick="cmd('torch')">Torch: off</button>
+    <button id="btnAudio" onclick="toggleAudio()">Sound: off</button>
+    <button id="btnRec" onclick="toggleRecord()">Record stream</button>
+    <button onclick="goFs()">Fullscreen</button>
+    <a class="btn" href="/snapshot" download="tvremote-snapshot.jpg">Save snapshot</a>
   </div>
 </div>
-<div class="stage" id="stage"><img id="feed" src="/video" alt="Deckora Webcam"/></div>
-<div class="control-group" id="lensRow">
-  <span class="group-label">Lens</span>
-  <button id="btnFlip" class="sm" onclick="cmd('flip')">Flip camera</button>
-</div>
-<div class="control-group" id="resRow">
-  <span class="group-label">Quality</span>
-  <button id="btnRes" class="sm" onclick="cmd('res')">Resolution: 720p</button>
-</div>
-<div class="control-group" id="rotRow">
-  <span class="group-label">Rotate</span>
-  <button class="sm" data-rot="auto" onclick="cmd('rotate',{value:'auto'})">Auto</button>
-  <button class="sm" data-rot="0" onclick="cmd('rotate',{value:'0'})">0&deg;</button>
-  <button class="sm" data-rot="90" onclick="cmd('rotate',{value:'90'})">90&deg;</button>
-  <button class="sm" data-rot="180" onclick="cmd('rotate',{value:'180'})">180&deg;</button>
-  <button class="sm" data-rot="270" onclick="cmd('rotate',{value:'270'})">270&deg;</button>
-  <button class="sm" onclick="cmd('rotate',{value:'plus90'})">+90&deg;</button>
-</div>
-<div class="controls">
-  <button id="btnTorch" onclick="cmd('torch')">Torch: off</button>
-  <button id="btnAudio" onclick="toggleAudio()">Sound: off</button>
-  <button id="btnRec" onclick="toggleRecord()">Record stream</button>
-  <button onclick="goFs()">Fullscreen</button>
-  <a class="btn" href="/snapshot" download="tvremote-snapshot.jpg">Save snapshot</a>
-  <a class="btn" href="/clipboard">Copy &amp; Paste Bridge</a>
-  <a class="btn" href="/files">Fast File Share</a>
-  <a class="btn" href="/download/webcam.bat" download="TvRemote-Webcam.bat" style="border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)">Download 1-Click Virtual Webcam (.bat)</a>
-  <a class="btn" href="/download/speaker.bat" download="TvRemote-Speaker.bat" style="border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)">Download 1-Click PC Speaker (.bat)</a>
-  <a class="btn" href="/download/pc-companion.zip" download="pc-companion.zip" style="border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)">Download PC Companion Bundle (.zip)</a>
+<div class="grid-2">
+  <div class="card elevated">
+    <h2>Deckora Windows Companion</h2>
+    <p>One-click QR pairing, phone discovery, PC keyboard/mouse, media &amp; presenter control — zero terminal needed.</p>
+    <div class="row">
+      <a class="btn primary" href="${WebHubTheme.GITHUB_RELEASES_URL}" target="_blank" rel="noopener">Download DeckoraCompanion.exe</a>
+      <a class="btn" href="/download/pc-companion.zip" download="pc-companion.zip">Local Companion (.zip)</a>
+    </div>
+  </div>
+  <div class="card elevated">
+    <h2>Quick Tools &amp; Scripts</h2>
+    <p>Use browser Clipboard &amp; File Transfer or grab 1-click Windows scripts.</p>
+    <div class="row">
+      <a class="btn secondary" href="/clipboard">Copy &amp; Paste</a>
+      <a class="btn secondary" href="/files">Fast File Share</a>
+      <a class="btn sm" href="/download/webcam.bat" download="TvRemote-Webcam.bat">Webcam (.bat)</a>
+      <a class="btn sm" href="/download/speaker.bat" download="TvRemote-Speaker.bat">Speaker (.bat)</a>
+      <a class="btn sm" href="/download/deckora.apk" download="Deckora.apk">Android APK</a>
+    </div>
+  </div>
 </div>
 <audio id="camAudio" preload="none" style="display:none"></audio>
-<div class="hint" id="hintText">Recordings save directly to this device's Downloads folder (.webm). For Windows Camera / Zoom / Meet / Teams: install OBS Studio once, then click <strong>Download 1-Click Virtual Webcam (.bat)</strong>. For PC keyboard/mouse, media &amp; presenter control, download <strong>PC Companion Bundle (.zip)</strong>, extract it, and run <code>Start-TvRemote-Input.bat</code>. <a href="/pair" style="color:#22a99a">PC Quick-Pair Guide</a></div>
+<div class="hint" id="hintText">Recordings save directly to Downloads (.webm). For PC keyboard/mouse &amp; tools, run <strong>DeckoraCompanion.exe</strong> or extract <code>pc-companion.zip</code> and launch <code>Start-Deckora-Companion.bat</code> (CLI: <code>Start-TvRemote-Input.bat</code>). <a href="/pair" style="color:var(--primary)">PC Quick-Pair Guide</a></div>
+</div>
 <script>
 let audioOn = false;
 let recState = null;
@@ -296,27 +286,14 @@ refresh(); setInterval(refresh, 2000);
 </body></html>"""
 
         fun accessGateHtml(clientIp: String): String =
-            """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Deckora Private Hub — Access Required</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#0f172a;color:#f1f5f9;font-family:system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-.card{width:100%;max-width:420px;background:#1e293b;border:1px solid rgba(241,245,249,.16);border-radius:20px;padding:24px;display:flex;flex-direction:column;gap:14px}
-h1{margin:0;font-size:20px}
-p{margin:0;font-size:13px;color:#94a3b8;line-height:1.5}
-input{width:100%;padding:12px 14px;border-radius:12px;border:1px solid rgba(241,245,249,.2);background:#0f172a;color:#f1f5f9;font-size:18px;letter-spacing:4px;text-align:center}
-button{padding:12px 16px;border-radius:12px;border:1px solid rgba(241,245,249,.16);background:#22d3ee;color:#0f172a;font-weight:700;font-size:14px;cursor:pointer}
-button.sec{background:#263449;color:#f1f5f9}
-#msg{font-size:12px;color:#22d3ee;min-height:18px;text-align:center}
-</style></head>
+            WebHubTheme.head("Deckora Private Hub — Access Required", "body{justify-content:center}.gate{max-width:440px;width:100%}#pin{font-size:20px;letter-spacing:5px;text-align:center}#msg{font-size:12px;color:var(--primary);min-height:18px;text-align:center}") + """
 <body>
-<div class="card">
+<div class="card gate">
   <h1>Private Deckora Hub</h1>
-  <p>This device (<code>${escapeHtml(clientIp)}</code>) needs permission to connect. Enter the 6-digit PIN shown on the phone, or tap <strong>Request access</strong> to ask the phone owner.</p>
+  <p>This device (<code>${escapeHtml(clientIp)}</code>) needs permission to connect. Enter the 6-digit PIN shown on the phone, or tap <strong>Request access</strong>.</p>
   <input id="pin" maxlength="6" placeholder="6-digit PIN" inputmode="numeric" />
-  <button onclick="unlockPin()">Unlock with PIN</button>
-  <button class="sec" onclick="reqAccess()">Request access on phone</button>
+  <button class="primary" onclick="unlockPin()">Unlock with PIN</button>
+  <button onclick="reqAccess()">Request access on phone</button>
   <div id="msg"></div>
 </div>
 <script>
@@ -342,65 +319,44 @@ setInterval(async () => {
 </body></html>"""
 
         fun accessBlockedHtml(): String =
-            """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Access Blocked</title></head>
-<body style="margin:0;background:#0f172a;color:#f87171;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh">
-<div style="background:#1e293b;padding:24px 32px;border-radius:16px;text-align:center"><h2>Access Blocked</h2><p style="color:#94a3b8">The host phone blocked this device.</p></div>
-</body></html>"""
+            WebHubTheme.head("Access Blocked", "body{justify-content:center}.gate{max-width:420px;text-align:center}h2{color:var(--danger)}") + """
+<body><div class="card gate"><h2>Access Blocked</h2><p>The host phone blocked this device.</p></div></body></html>"""
 
         fun clipboardHtml(): String =
-            """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Deckora Copy &amp; Paste Bridge</title>
-<style>
-:root{--bg:#0f172a;--card:#1e293b;--elev:#263349;--text:#f1f5f9;--muted:#94a3b8;--accent:#22d3ee;--border:#334155}
-@media (prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--elev:#eff4f9;--text:#0f172a;--muted:#475569;--accent:#0e7490;--border:#cbd5e1}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:20px;display:flex;flex-direction:column;align-items:center;gap:16px}
-.card{width:100%;max-width:760px;background:var(--card);border:1px solid var(--border);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:12px}
-h1,h2{margin:0}
-h1{font-size:18px}
-h2{font-size:15px}
-p{margin:0;font-size:13px;color:var(--muted)}
-textarea{width:100%;min-height:110px;border-radius:12px;border:1px solid var(--border);background:var(--elev);color:var(--text);padding:12px;font:inherit}
-.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-button,a.btn{padding:10px 14px;border-radius:12px;border:1px solid var(--border);background:var(--elev);color:var(--text);font-weight:600;font-size:13px;cursor:pointer;text-decoration:none}
-button.primary{background:var(--accent);color:#0f172a;border-color:var(--accent)}
-.paste-zone{border:2px dashed var(--accent);border-radius:14px;padding:18px;text-align:center;background:var(--elev);font-size:13px}
-img{max-width:100%;max-height:360px;border-radius:12px;border:1px solid var(--border);display:none}
-#status{font-size:12px;color:var(--accent)}
-</style></head>
-<body>
-<div class="card">
-  <div class="row" style="justify-content:space-between">
-    <h1>Deckora Copy &amp; Paste Bridge</h1>
-    <div class="row"><a class="btn" href="/">Hub</a><a class="btn" href="/files">Files</a></div>
+            WebHubTheme.head("Deckora Copy & Paste Bridge", "textarea{min-height:110px}img#previewImg{max-width:100%;max-height:360px;border-radius:16px;border:1px solid var(--border);display:none}#status{font-size:12px;color:var(--primary);font-weight:600}") + """
+<body><div class="shell">
+${WebHubTheme.topBar("/clipboard", "<span class=\"pill live\" id=\"status\">Ready</span>")}
+<div class="grid-2">
+  <div class="card">
+    <h2>Text Sync</h2>
+    <p>Sync clipboard text interactively with your phone.</p>
+    <textarea id="clipText" placeholder="Type or paste text to send to phone..."></textarea>
+    <div class="row">
+      <button class="primary" onclick="sendText()">Send to Phone</button>
+      <button onclick="pullClip()">Refresh</button>
+      <button onclick="copyText()">Copy</button>
+    </div>
   </div>
-  <p>Sync text and screenshots with your phone without installing any desktop app.</p>
-  <div id="status">Ready</div>
-</div>
-<div class="card">
-  <h2>Text Sync</h2>
-  <textarea id="clipText" placeholder="Type or paste text to send to phone..."></textarea>
-  <div class="row">
-    <button class="primary" onclick="sendText()">Send Text to Phone</button>
-    <button onclick="pullClip()">Refresh from Phone</button>
-    <button onclick="copyText()">Copy to PC Clipboard</button>
+  <div class="card">
+    <h2>Screenshot &amp; Image Paste</h2>
+    <div class="dropzone" tabindex="0" id="pasteZone">Click here and press <strong>Ctrl+V</strong> to paste a screenshot, or choose an image below.</div>
+    <div class="wavy-wrap" id="clipWave"><div class="wavy-fill" style="width:100%"></div></div>
+    <div class="row">
+      <input type="file" id="imgPicker" accept="image/*" />
+      <button class="primary" onclick="uploadPickedImage()">Send Image</button>
+    </div>
+    <img id="previewImg" alt="Synced screenshot preview" />
   </div>
 </div>
-<div class="card">
-  <h2>Screenshot &amp; Image Paste (Ctrl+V here)</h2>
-  <div class="paste-zone" tabindex="0" id="pasteZone">Click here and press <strong>Ctrl+V</strong> to paste a laptop screenshot, or choose an image below.</div>
-  <div class="row">
-    <input type="file" id="imgPicker" accept="image/*" />
-    <button class="primary" onclick="uploadPickedImage()">Send Selected Image</button>
-  </div>
-  <img id="previewImg" alt="Synced screenshot preview" />
 </div>
 <script>
 const statusEl = document.getElementById('status');
+const waveEl = document.getElementById('clipWave');
 async function sendText(){
   const txt = document.getElementById('clipText').value;
+  waveEl.classList.add('active');
   const r = await fetch('/api/clipboard', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mime:'text/plain', text: txt, source:'Laptop Browser'})});
+  waveEl.classList.remove('active');
   statusEl.textContent = r.ok ? 'Sent text to phone!' : ('Error: ' + r.status);
 }
 async function copyText(){
@@ -409,7 +365,9 @@ async function copyText(){
 }
 async function sendImageBlob(blob){
   statusEl.textContent = 'Sending screenshot...';
+  waveEl.classList.add('active');
   const r = await fetch('/api/clipboard', {method:'POST', headers:{'Content-Type': blob.type || 'image/png'}, body: blob});
+  waveEl.classList.remove('active');
   statusEl.textContent = r.ok ? 'Screenshot sent to phone!' : ('Upload failed: ' + r.status);
   if(r.ok) pullClip();
 }
@@ -452,71 +410,81 @@ pullClip(); setInterval(pullClip, 2000);
 
         fun filesHtml(files: List<StagedSharedFile>, hasApk: Boolean): String {
             val rows = if (files.isEmpty()) {
-                "<p>No files staged yet. Pick files inside Deckora -> Tools -> Fast File Send, or upload from this browser below.</p>"
+                "<p>No files staged yet. Pick files inside Deckora &rarr; Tools &rarr; Fast File Send, or drag &amp; drop files below.</p>"
             } else {
                 files.joinToString("") { f ->
                     val sizeKb = (f.sizeBytes / 1024L).coerceAtLeast(1L)
                     val tag = if (f.isReceived) "Uploaded" else "Shared"
                     "<div class='file-row'><div><strong>${escapeHtml(f.fileName)}</strong> <span class='pill'>$tag · $sizeKb KB</span></div>" +
-                        "<a class='btn primary' href='/download/file?id=${escapeHtml(f.id)}' download='${escapeHtml(f.fileName)}'>Download</a></div>"
+                        "<a class='btn primary sm' href='/download/file?id=${escapeHtml(f.id)}' download='${escapeHtml(f.fileName)}'>Download</a></div>"
                 }
             }
             val apkBtn = if (hasApk) {
-                "<a class='btn primary' href='/download/deckora.apk' download='Deckora.apk'>Download Deckora APK (Offline)</a>"
+                "<a class='btn primary sm' href='/download/deckora.apk' download='Deckora.apk'>Download Deckora APK</a>"
             } else ""
-            return """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Deckora Fast File Share</title>
-<style>
-:root{--bg:#0f172a;--card:#1e293b;--elev:#263349;--text:#f1f5f9;--muted:#94a3b8;--accent:#22d3ee;--border:#334155}
-@media (prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#ffffff;--elev:#eff4f9;--text:#0f172a;--muted:#475569;--accent:#0e7490;--border:#cbd5e1}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:20px;display:flex;flex-direction:column;align-items:center;gap:16px}
-.card{width:100%;max-width:760px;background:var(--card);border:1px solid var(--border);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:12px}
-h1,h2{margin:0}
-h1{font-size:18px}
-h2{font-size:15px}
-p{margin:0;font-size:13px;color:var(--muted)}
-.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.file-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--elev);border:1px solid var(--border)}
-.pill{font-size:11px;color:var(--muted);margin-left:6px}
-button,a.btn{padding:10px 14px;border-radius:12px;border:1px solid var(--border);background:var(--elev);color:var(--text);font-weight:600;font-size:13px;cursor:pointer;text-decoration:none}
-button.primary,a.btn.primary{background:var(--accent);color:#0f172a;border-color:var(--accent)}
-#status{font-size:12px;color:var(--accent)}
-</style></head>
-<body>
+            return WebHubTheme.head("Deckora Fast File Share", ".file-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:var(--elevated);border:1px solid var(--border)}#status{font-size:12px;color:var(--primary);font-weight:600}") + """
+<body><div class="shell">
+${WebHubTheme.topBar("/files", apkBtn)}
 <div class="card">
-  <div class="row" style="justify-content:space-between">
-    <h1>Deckora Fast File Share</h1>
-    <div class="row"><a class="btn" href="/">Hub</a><a class="btn" href="/clipboard">Clipboard</a>$apkBtn</div>
+  <h2>Send Files to Phone (LAN / Hotspot / Wi-Fi Direct)</h2>
+  <div class="dropzone" id="dropZone">Drag &amp; drop files here, or pick files below to upload at full local Wi-Fi speed.</div>
+  <div class="wavy-wrap" id="upWave"><div class="wavy-fill" id="upFill"></div></div>
+  <div class="row">
+    <input type="file" id="upFile" multiple />
+    <button class="primary" onclick="uploadSelected()">Upload to Phone</button>
   </div>
-  <p>Direct high-speed local Wi-Fi / Hotspot / Wi-Fi Direct HTTP transfer.</p>
+  <div id="status"></div>
 </div>
 <div class="card">
   <h2>Available Files</h2>
   $rows
 </div>
-<div class="card">
-  <h2>Send File to Phone</h2>
-  <div class="row">
-    <input type="file" id="upFile" />
-    <button class="primary" onclick="uploadFile()">Upload to Phone</button>
-  </div>
-  <div id="status"></div>
 </div>
 <script>
-async function uploadFile(){
-  const f = document.getElementById('upFile').files[0];
-  if(!f) return;
-  const st = document.getElementById('status');
-  st.textContent = 'Uploading ' + f.name + '...';
-  const r = await fetch('/api/upload?filename=' + encodeURIComponent(f.name), {
-    method: 'POST',
-    headers: {'Content-Type': f.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name)},
-    body: f
+const st = document.getElementById('status');
+const wave = document.getElementById('upWave');
+const fill = document.getElementById('upFill');
+const dz = document.getElementById('dropZone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+dz.addEventListener('drop', e => {
+  e.preventDefault();
+  dz.classList.remove('dragover');
+  if(e.dataTransfer && e.dataTransfer.files.length) uploadList(e.dataTransfer.files);
+});
+function uploadSelected(){
+  const files = document.getElementById('upFile').files;
+  if(files && files.length) uploadList(files);
+}
+async function uploadList(fileList){
+  wave.classList.add('active');
+  for(let i = 0; i < fileList.length; i++){
+    const f = fileList[i];
+    await uploadOne(f, i + 1, fileList.length);
+  }
+  setTimeout(() => location.reload(), 500);
+}
+function uploadOne(f, idx, total){
+  return new Promise(resolve => {
+    st.textContent = 'Uploading (' + idx + '/' + total + ') ' + f.name + '...';
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload?filename=' + encodeURIComponent(f.name));
+    xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream');
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(f.name));
+    xhr.upload.onprogress = e => {
+      if(e.lengthComputable){
+        const pct = Math.round((e.loaded / e.total) * 100);
+        fill.style.width = pct + '%';
+        st.textContent = 'Uploading ' + f.name + ' (' + pct + '%)';
+      }
+    };
+    xhr.onload = () => {
+      st.textContent = (xhr.status >= 200 && xhr.status < 300) ? ('Uploaded ' + f.name + '!') : ('Upload failed: ' + xhr.status);
+      resolve();
+    };
+    xhr.onerror = () => { st.textContent = 'Upload error'; resolve(); };
+    xhr.send(f);
   });
-  st.textContent = r.ok ? ('Uploaded ' + f.name + '!') : ('Upload failed: ' + r.status);
-  if(r.ok) setTimeout(() => location.reload(), 600);
 }
 </script>
 </body></html>"""
@@ -531,55 +499,32 @@ async function uploadFile(){
 
         fun pairHtml(phoneIp: String = "", hubPort: Int = DEFAULT_PORT): String {
             val host = escapeHtml(phoneIp.trim().ifEmpty { "<phone-ip>" })
-            return """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Deckora Quick PC Setup</title>
-<style>
-:root{--bg:radial-gradient(circle at top,#132a3e,#090f1d 65%);--text:#e2e8f0;--body-text:#cbd5e1;--heading:#f8fafc;--muted:#94a3b8;--glass:rgba(30,41,59,.70);--glass-border:rgba(148,163,184,.24);--pill-bg:rgba(15,23,42,.68);--btn-bg:rgba(15,23,42,.78);--btn-fg:#f1f5f9;--accent-bg:rgba(19,78,74,.82);--accent-fg:#ccfbf1;--code-fg:#5eead4}
-@media (prefers-color-scheme:light){:root{--bg:radial-gradient(circle at top,#e0f2fe,#f1f5f9 65%);--text:#0f172a;--body-text:#334155;--heading:#0f172a;--muted:#475569;--glass:rgba(255,255,255,.74);--glass-border:rgba(15,23,42,.14);--pill-bg:rgba(241,245,249,.85);--btn-bg:rgba(255,255,255,.88);--btn-fg:#0f172a;--accent-bg:rgba(204,251,241,.92);--accent-fg:#115e59;--code-fg:#0f766e}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:18px;gap:14px}
-.card{width:100%;max-width:760px;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--glass-border);border-radius:18px;padding:18px 20px;box-shadow:0 12px 30px rgba(0,0,0,.22)}
-.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px}
-.dot{width:10px;height:10px;border-radius:999px;background:#22c55e;box-shadow:0 0 10px #22c55e}
-.pill{font-size:12px;padding:5px 11px;border-radius:999px;background:var(--pill-bg);border:1px solid var(--glass-border);color:var(--body-text)}
-h2{margin:0 0 8px 0;font-size:16px;color:var(--heading)}
-ol{margin:8px 0 0 18px;padding:0;line-height:1.6;color:var(--body-text);font-size:14px}
-code{background:var(--pill-bg);border:1px solid var(--glass-border);padding:2px 6px;border-radius:6px;color:var(--code-fg);font-size:13px}
-.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
-a.btn{appearance:none;border:1px solid var(--glass-border);background:var(--btn-bg);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:var(--btn-fg);padding:10px 15px;border-radius:12px;font-size:13px;font-weight:600;text-decoration:none}
-a.btn.primary{border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)}
-.muted{color:var(--muted);font-size:12px;margin-top:10px}
-</style></head>
-<body>
+            return WebHubTheme.head("Deckora Quick PC Setup", "ol{margin:8px 0 0 18px;padding:0;line-height:1.7;color:var(--text);font-size:14px}") + """
+<body><div class="shell">
+${WebHubTheme.topBar("/pair", "<span class=\"pill live\">http://$host:$hubPort</span>")}
 <div class="card">
   <div class="row">
-    <div class="brand"><span class="dot"></span>Deckora Quick Setup (Zero Account)</div>
-    <span class="pill">Phone Hub: http://$host:$hubPort</span>
-  </div>
-  <div class="actions" style="margin-top:10px">
     <span class="pill" id="hubStatus">Hub status: checking...</span>
     <span class="pill" id="camStatus">Webcam: checking...</span>
     <span class="pill" id="spkStatus">Wi-Fi Speaker: checking...</span>
   </div>
-</div>
-<div class="card">
-  <h2>Pair Your PC in Under 1 Minute</h2>
+  <h2>Deckora Quick Setup — Pair Your Windows PC</h2>
   <ol>
-    <li>Download and extract the <strong>PC Companion Bundle (.zip)</strong> below (or use <code>tools\Start-TvRemote-Input.bat</code>), then double-click <code>Start-TvRemote-Input.bat</code> or run <code>python pc_input_receiver.py</code> in a terminal (add <code>--tunnel auto</code> for cross-network access).</li>
-    <li>In Deckora on your phone, tap <strong>Scan PC QR</strong> (Devices / Tools / Settings) and point the camera at the QR code shown by the PC receiver.</li>
-    <li>Deckora fills the IP, port, and pairing token automatically and connects immediately — no login or account required.</li>
+    <li>Download <strong>DeckoraCompanion.exe</strong> from GitHub Releases (portable Windows app — zero Python install), or extract the local <strong>PC Companion Bundle (.zip)</strong> and launch <code>Start-Deckora-Companion.bat</code> (CLI: <code>Start-TvRemote-Input.bat</code> / <code>python pc_input_receiver.py</code>).</li>
+    <li>In Deckora on your phone, tap <strong>Scan PC QR</strong> (Devices / Tools / Settings) and scan the large QR code shown in the Windows app.</li>
+    <li>Deckora fills the IP, port, and pairing token automatically and connects immediately — no account required.</li>
   </ol>
-  <div class="actions">
-    <a class="btn primary" href="/">Open Phone Webcam Hub</a>
+  <div class="row">
+    <a class="btn primary" href="${WebHubTheme.GITHUB_RELEASES_URL}" target="_blank" rel="noopener">Download DeckoraCompanion.exe</a>
+    <a class="btn secondary" href="/">Open Phone Webcam Hub</a>
     <a class="btn" href="/clipboard">Copy &amp; Paste Bridge</a>
     <a class="btn" href="/files">File Share &amp; APK</a>
-    <a class="btn" href="/download/pc-companion.zip" download="pc-companion.zip" style="border-color:#22a99a;background:var(--accent-bg);color:var(--accent-fg)">Download PC Companion Bundle (.zip)</a>
+    <a class="btn" href="/download/pc-companion.zip" download="pc-companion.zip">Download PC Companion Bundle (.zip)</a>
     <a class="btn" href="/download/webcam.bat" download="TvRemote-Webcam.bat">Download Virtual Webcam (.bat)</a>
     <a class="btn" href="/download/speaker.bat" download="TvRemote-Speaker.bat">Download PC Speaker (.bat)</a>
   </div>
-  <div class="muted">Live phone status refreshes automatically via <code>/api/status</code>. Pairing tokens stay local on your devices and are never exposed on this page.</div>
+  <p>Live phone status refreshes automatically via <code>/api/status</code>. Pairing tokens stay local on your devices and are never exposed on this page.</p>
+</div>
 </div>
 <script>
 async function refreshStatus(){

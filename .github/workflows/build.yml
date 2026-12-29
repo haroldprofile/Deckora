@@ -57,8 +57,66 @@ jobs:
           name: tv-remote-apk
           path: TvRemote-${{ env.VERSION }}.apk
 
-      - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $v = $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            $v = "0.0.$env:GITHUB_RUN_NUMBER"
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value "VERSION=$v"
+
+      - name: Install companion dependencies & PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller pynput pillow pystray
+
+      - name: Run Python companion unit tests
+        run: python -W error -m unittest discover -s tools -p "test_*.py" -v
+
+      - name: Build DeckoraCompanion.exe
+        run: |
+          pyinstaller --onefile --windowed --name "DeckoraCompanion" `
+            --paths tools `
+            --hidden-import pc_qr `
+            --hidden-import pc_input_receiver `
+            --hidden-import pc_media_helper `
+            --hidden-import pc_spotlight `
+            --hidden-import pc_relay_server `
+            --hidden-import pystray `
+            --hidden-import PIL `
+            tools/deckora_companion.py
+          Copy-Item "dist/DeckoraCompanion.exe" "DeckoraCompanion-$env:VERSION.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deckora-windows-companion
+          path: DeckoraCompanion-${{ env.VERSION }}.exe
+
+  release:
+    needs: [ build, build-windows ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tv-remote-apk
+          path: release-assets
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: deckora-windows-companion
+          path: release-assets
+
+      - name: Publish GitHub release (Android APK + Windows Companion EXE)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "TvRemote-$VERSION.apk" --title "TV Remote $VERSION" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" release-assets/* --title "Deckora ${GITHUB_REF_NAME#v}" --generate-notes
