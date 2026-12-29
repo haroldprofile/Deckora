@@ -1,6 +1,9 @@
 package com.harold.tvremote
 
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -70,6 +73,36 @@ object PcCompanionBundle {
                 cachedZip = built
             }
             built
+        }
+    }
+
+    fun downloadQrUrl(phoneIp: String, hubPort: Int = MjpegHttpServer.DEFAULT_PORT, preferExeRelease: Boolean = false): String {
+        if (preferExeRelease) return WebHubTheme.GITHUB_RELEASES_URL
+        val cleanIp = phoneIp.trim()
+        return if (cleanIp.isNotEmpty()) {
+            "http://$cleanIp:$hubPort/download/$DOWNLOAD_FILENAME"
+        } else {
+            WebHubTheme.GITHUB_RELEASES_URL
+        }
+    }
+
+    fun writeBundleFile(context: Context): File? {
+        val bytes = getOrBuildZipFromContext(context) ?: return null
+        val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+        val out = File(dir, DOWNLOAD_FILENAME)
+        out.writeBytes(bytes)
+        return out
+    }
+
+    fun createBluetoothShareIntent(context: Context): Intent? {
+        val file = writeBundleFile(context) ?: return null
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "Deckora PC Companion ($DOWNLOAD_FILENAME)")
+            clipData = ClipData.newRawUri(file.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
 

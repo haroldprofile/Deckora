@@ -63,6 +63,18 @@ class PcCompanionBundleTest {
             "pc_relay_server.py"
         )
         assertEquals(expectedFiles, PcCompanionBundle.COMPANION_FILES)
+        assertEquals(
+            "http://192.168.1.25:8080/download/pc-companion.zip",
+            PcCompanionBundle.downloadQrUrl("192.168.1.25")
+        )
+        assertEquals(
+            WebHubTheme.GITHUB_RELEASES_URL,
+            PcCompanionBundle.downloadQrUrl("192.168.1.25", preferExeRelease = true)
+        )
+        assertEquals(
+            WebHubTheme.GITHUB_RELEASES_URL,
+            PcCompanionBundle.downloadQrUrl("")
+        )
 
         val assetsDir = resolveRepoDir("app/src/main/assets/pc_companion")
         val toolsDir = resolveRepoDir("tools")

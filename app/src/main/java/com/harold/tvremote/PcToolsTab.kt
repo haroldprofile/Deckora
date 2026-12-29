@@ -34,9 +34,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -86,6 +88,8 @@ fun PcToolsTab(vm: RemoteViewModel) {
     val selectedTool by vm.selectedDeckoraTool.collectAsState()
     var copiedMessage by remember { mutableStateOf("") }
     var showTopQr by remember { mutableStateOf(false) }
+    var showCompanionQrDialog by remember { mutableStateOf(false) }
+    var companionQrExeMode by rememberSaveable { mutableStateOf(false) }
     var showQr by remember { mutableStateOf(false) }
     var qrModePair by rememberSaveable { mutableStateOf(false) }
     var showQrScanner by remember { mutableStateOf(false) }
@@ -442,6 +446,103 @@ fun PcToolsTab(vm: RemoteViewModel) {
                             qrModePair = qrModePair,
                             onSelectPairMode = { qrModePair = it },
                             onRefreshIp = { PcToolsState.refreshLocalIp(ctx) }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Key3D(
+                            label = "Send Companion (BT)",
+                            modifier = Modifier.weight(1.2f),
+                            base = SecondaryAccent,
+                            faceHeight = 48.dp,
+                            fontSize = 12.sp
+                        ) {
+                            val intent = PcCompanionBundle.createBluetoothShareIntent(ctx)
+                            if (intent != null) {
+                                try {
+                                    ctx.startActivity(Intent.createChooser(intent, "Send Deckora PC Companion via Bluetooth"))
+                                } catch (e: RuntimeException) {
+                                    copiedMessage = "Could not open share sheet: ${e.message}"
+                                }
+                            } else {
+                                copiedMessage = "Could not package pc-companion.zip."
+                            }
+                        }
+                        Key3D(
+                            label = "Companion QR",
+                            modifier = Modifier.weight(1f),
+                            base = KeyBase,
+                            faceHeight = 48.dp,
+                            fontSize = 12.sp
+                        ) {
+                            PcToolsState.refreshLocalIp(ctx)
+                            showCompanionQrDialog = true
+                        }
+                    }
+                    if (showCompanionQrDialog) {
+                        val dlUrl = PcCompanionBundle.downloadQrUrl(phoneIp, preferExeRelease = companionQrExeMode)
+                        val qrMat = remember(dlUrl) { QrCode.encodeMatrix(dlUrl, maxVersion = 10) }
+                        AlertDialog(
+                            onDismissRequest = { showCompanionQrDialog = false },
+                            containerColor = PanelElevated,
+                            shape = RoundedCornerShape(28.dp),
+                            title = { Text("Get Deckora Companion", color = TextMain, fontWeight = FontWeight.Bold) },
+                            text = {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Key3D(
+                                            label = "Offline LAN (.zip)",
+                                            modifier = Modifier.weight(1f),
+                                            base = if (!companionQrExeMode) Accent else KeyBase,
+                                            faceHeight = 48.dp,
+                                            fontSize = 11.sp
+                                        ) { companionQrExeMode = false }
+                                        Key3D(
+                                            label = "Windows (.exe)",
+                                            modifier = Modifier.weight(1f),
+                                            base = if (companionQrExeMode) Accent else KeyBase,
+                                            faceHeight = 48.dp,
+                                            fontSize = 11.sp
+                                        ) { companionQrExeMode = true }
+                                    }
+                                    if (qrMat != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(210.dp)
+                                                .background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(16.dp))
+                                                .padding(10.dp)
+                                        ) {
+                                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                                val cell = size.minDimension / qrMat.size
+                                                for (y in 0 until qrMat.size) {
+                                                    for (x in 0 until qrMat.size) {
+                                                        if (qrMat.get(x, y)) {
+                                                            drawRect(
+                                                                color = androidx.compose.ui.graphics.Color.Black,
+                                                                topLeft = Offset(x * cell, y * cell),
+                                                                size = Size(cell + 0.5f, cell + 0.5f)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = dlUrl,
+                                        color = TextDim,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showCompanionQrDialog = false }) {
+                                    Text("Done", color = AccentText, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         )
                     }
                 }
