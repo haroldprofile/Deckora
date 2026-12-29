@@ -40,7 +40,8 @@ fun AppliancePickerDialog(
     onSelectOption: (RemoteApplianceOption) -> Unit,
     onOpenIrWizard: () -> Unit,
     onOpenSavedDevices: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenCustomIr: () -> Unit = {}
 ) {
     val rotate180 = LocalRotateUi180.current
     Dialog(
@@ -59,7 +60,8 @@ fun AppliancePickerDialog(
                 onSelectOption = onSelectOption,
                 onOpenIrWizard = onOpenIrWizard,
                 onOpenSavedDevices = onOpenSavedDevices,
-                onDismiss = onDismiss
+                onDismiss = onDismiss,
+                onOpenCustomIr = onOpenCustomIr
             )
         }
     }
@@ -71,7 +73,8 @@ fun AppliancePickerDialogContent(
     onSelectOption: (RemoteApplianceOption) -> Unit,
     onOpenIrWizard: () -> Unit,
     onOpenSavedDevices: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenCustomIr: () -> Unit = {}
 ) {
     val palette = LocalTvPalette.current
     val dialogShape = RoundedCornerShape(24.dp)
@@ -142,6 +145,51 @@ fun AppliancePickerDialogContent(
                         Spacer(modifier = Modifier.weight(1f))
                     }
                 }
+            }
+        }
+
+        // Prominent Custom / Replicate IR entry with dedicated icon
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(palette.secondaryContainer, RoundedCornerShape(18.dp))
+                .border(1.dp, palette.secondary, RoundedCornerShape(18.dp))
+                .clickable(role = Role.Button, onClick = onOpenCustomIr)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.secondary, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                CustomIrVectorIcon(
+                    iconId = "star",
+                    tint = palette.onSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Custom / Replicate IR Remote",
+                    color = palette.onSecondaryContainer,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Learn buttons from any physical remote & customize layout",
+                    color = palette.onSecondaryContainer.copy(alpha = 0.85f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 

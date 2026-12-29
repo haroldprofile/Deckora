@@ -343,6 +343,14 @@ class AppStore(context: Context) {
         prefs.edit().remove("custom_widget_config_$appWidgetId").apply()
     }
 
+    fun saveCustomIrDraft(rawJson: String?) {
+        val edit = prefs.edit()
+        if (rawJson.isNullOrBlank()) edit.remove("custom_ir_draft") else edit.putString("custom_ir_draft", rawJson)
+        edit.apply()
+    }
+
+    fun loadCustomIrDraft(): String? = prefs.getString("custom_ir_draft", null)
+
     companion object {
         fun resolveConnectionMode(storedMode: String?, legacyBtMode: Boolean): ConnectionMode =
             ConnectionMode.values().firstOrNull { it.name == storedMode }

@@ -420,7 +420,7 @@ fun SettingsTab(vm: RemoteViewModel) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AnimatedVisibility(visible = vm.busy) {
-                    UpdateProgressIndicator(vm.updateText)
+                    UpdateProgressIndicator(vm.updateText, vm.updateProgress)
                 }
                 Key3D(
                     if (vm.busy) "Please wait..." else "Check for updates",
@@ -506,48 +506,10 @@ fun SettingsTab(vm: RemoteViewModel) {
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun UpdateProgressIndicator(updateText: String) {
-    val transition = rememberInfiniteTransition(label = "updateProgress")
-    val sweep by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "updateSweep"
-    )
-    val ringAngle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "updateRing"
-    )
-    val pulse by transition.animateFloat(
-        initialValue = 0.6f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 700, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "updatePulse"
-    )
-    val bounce by transition.animateFloat(
-        initialValue = -2.5f,
-        targetValue = 2.5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 550, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "updateBounce"
-    )
-    val trackColor = KeyBase
-    val fillColor = Accent.copy(alpha = pulse)
-    val dimColor = TextDim
+fun UpdateProgressIndicator(updateText: String, progress: Float? = null) {
+    val palette = LocalTvPalette.current
     val activeStep = when {
         updateText.contains("installer", ignoreCase = true) ||
             updateText.contains("allow installs", ignoreCase = true) -> 2
@@ -560,56 +522,26 @@ fun UpdateProgressIndicator(updateText: String) {
         else -> "Checking GitHub releases..."
     }
 
-        val palette = LocalTvPalette.current
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(palette.panelElevated, RoundedCornerShape(14.dp))
-                .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.panelElevated, RoundedCornerShape(18.dp))
+            .border(1.dp, palette.borderSubtle, RoundedCornerShape(18.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Canvas(modifier = Modifier.size(30.dp)) {
-                val strokeWidth = 3.dp.toPx()
-                drawCircle(color = trackColor, style = Stroke(width = strokeWidth))
-                drawArc(
-                    color = fillColor,
-                    startAngle = ringAngle - 90f,
-                    sweepAngle = 110f,
-                    useCenter = false,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                )
-                val cx = size.width / 2f
-                val cy = size.height / 2f + bounce * 1.5f
-                val shaftTop = cy - size.height * 0.16f
-                val shaftBottom = cy + size.height * 0.14f
-                drawLine(
-                    color = fillColor,
-                    start = Offset(cx, shaftTop),
-                    end = Offset(cx, shaftBottom),
-                    strokeWidth = 2.2.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                val arrow = Path().apply {
-                    moveTo(cx - size.width * 0.14f, cy + size.height * 0.03f)
-                    lineTo(cx, shaftBottom + size.height * 0.04f)
-                    lineTo(cx + size.width * 0.14f, cy + size.height * 0.03f)
-                }
-                drawPath(
-                    path = arrow,
-                    color = fillColor,
-                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
+            androidx.compose.material3.ContainedLoadingIndicator(
+                modifier = Modifier.size(38.dp)
+            )
             Column(modifier = Modifier.weight(1f)) {
-                Text(phaseText, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(phaseText, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 if (updateText.isNotBlank()) {
-                    Text(updateText, color = dimColor, fontSize = 11.sp)
+                    Text(updateText, color = TextDim, fontSize = 12.sp)
                 }
             }
         }
@@ -630,7 +562,7 @@ fun UpdateProgressIndicator(updateText: String) {
                                 done -> palette.panel
                                 else -> palette.keyBase
                             },
-                            RoundedCornerShape(8.dp)
+                            RoundedCornerShape(10.dp)
                         )
                         .border(
                             1.dp,
@@ -639,9 +571,9 @@ fun UpdateProgressIndicator(updateText: String) {
                                 done -> palette.good
                                 else -> palette.borderSubtle
                             },
-                            RoundedCornerShape(8.dp)
+                            RoundedCornerShape(10.dp)
                         )
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 5.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -658,25 +590,18 @@ fun UpdateProgressIndicator(updateText: String) {
             }
         }
 
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(50))
-        ) {
-            drawRoundRect(
-                color = trackColor,
-                size = size,
-                cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+        if (progress != null) {
+            androidx.compose.material3.LinearWavyProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+                color = palette.accent,
+                trackColor = palette.keyBase
             )
-            val barWidth = size.width * 0.36f
-            val travelWidth = size.width + barWidth
-            val startX = (sweep * travelWidth) - barWidth
-            drawRoundRect(
-                color = fillColor,
-                topLeft = Offset(startX, 0f),
-                size = Size(barWidth, size.height),
-                cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+        } else {
+            androidx.compose.material3.LinearWavyProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = palette.accent,
+                trackColor = palette.keyBase
             )
         }
     }

@@ -11,25 +11,25 @@ class GlassThemeContrastTest {
 
     @Test
     fun deckoraDarkAndLightMaterial3TokensMatchSpecification() {
-        assertEquals(Color(0xFF0F172A), DeckoraDarkColorScheme.background)
-        assertEquals(Color(0xFF1E293B), DeckoraDarkColorScheme.surface)
-        assertEquals(Color(0xFF22D3EE), DeckoraDarkColorScheme.primary)
+        assertEquals(Color(0xFF0B111E), DeckoraDarkColorScheme.background)
+        assertEquals(Color(0xFF151E2E), DeckoraDarkColorScheme.surface)
+        assertEquals(Color(0xFF14B8A6), DeckoraDarkColorScheme.primary)
         assertEquals(Color(0xFF818CF8), DeckoraDarkColorScheme.secondary)
         assertEquals(Color(0xFFF1F5F9), DeckoraDarkColorScheme.onBackground)
         assertEquals(Color(0xFFF1F5F9), DeckoraDarkColorScheme.onSurface)
         assertEquals(Color(0xFF94A3B8), DeckoraDarkColorScheme.onSurfaceVariant)
-        assertEquals(Color(0xFFF87171), DeckoraDarkColorScheme.error)
-        assertEquals(Color(0xFF0F172A), DeckoraDarkColorScheme.onPrimary)
-        assertEquals(Color(0xFF0F172A), DeckoraDarkColorScheme.onSecondary)
+        assertEquals(Color(0xFFFB7185), DeckoraDarkColorScheme.error)
+        assertEquals(Color(0xFF042F2E), DeckoraDarkColorScheme.onPrimary)
+        assertEquals(Color(0xFF0B111E), DeckoraDarkColorScheme.onSecondary)
 
-        assertEquals(Color(0xFFF8FAFC), DeckoraLightColorScheme.background)
+        assertEquals(Color(0xFFF6F8FB), DeckoraLightColorScheme.background)
         assertEquals(Color(0xFFFFFFFF), DeckoraLightColorScheme.surface)
-        assertEquals(Color(0xFF0E7490), DeckoraLightColorScheme.primary)
+        assertEquals(Color(0xFF0F766E), DeckoraLightColorScheme.primary)
         assertEquals(Color(0xFF4F46E5), DeckoraLightColorScheme.secondary)
         assertEquals(Color(0xFF0F172A), DeckoraLightColorScheme.onBackground)
         assertEquals(Color(0xFF0F172A), DeckoraLightColorScheme.onSurface)
         assertEquals(Color(0xFF475569), DeckoraLightColorScheme.onSurfaceVariant)
-        assertEquals(Color(0xFFB91C1C), DeckoraLightColorScheme.error)
+        assertEquals(Color(0xFFBE123C), DeckoraLightColorScheme.error)
         assertEquals(Color(0xFFFFFFFF), DeckoraLightColorScheme.onPrimary)
         assertEquals(Color(0xFFFFFFFF), DeckoraLightColorScheme.onSecondary)
 
@@ -168,10 +168,10 @@ class GlassThemeContrastTest {
 
     @Test
     fun overhaulSurfaceHierarchyAndSemanticStatusesMeetWcagAa() {
-        assertEquals(Color(0xFF28354C), DarkTvPalette.keyBase)
-        assertEquals(Color(0xFF263349), DarkTvPalette.panelElevated)
-        assertEquals(Color(0xFFE4ECF5), LightTvPalette.keyBase)
-        assertEquals(Color(0xFFEFF4F9), LightTvPalette.panelElevated)
+        assertEquals(Color(0xFF243247), DarkTvPalette.keyBase)
+        assertEquals(Color(0xFF1E293B), DarkTvPalette.panelElevated)
+        assertEquals(Color(0xFFE2E9F2), LightTvPalette.keyBase)
+        assertEquals(Color(0xFFEDF2F7), LightTvPalette.panelElevated)
 
         listOf("Dark" to DarkTvPalette, "Light" to LightTvPalette).forEach { (themeName, palette) ->
             assertNotEquals("$themeName keyBase must differ from panel", palette.panel, palette.keyBase)

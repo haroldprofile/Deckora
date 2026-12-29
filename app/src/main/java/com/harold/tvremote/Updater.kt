@@ -56,13 +56,30 @@ object Updater {
         return false
     }
 
-    fun download(context: Context, url: String): File {
+    fun download(context: Context, url: String, onProgress: ((Float?) -> Unit)? = null): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val file = File(dir, "TvRemote-update.apk")
         client.newCall(Request.Builder().url(url).build()).execute().use { response ->
             if (!response.isSuccessful) error("Download failed (${response.code})")
-            response.body!!.byteStream().use { input ->
-                file.outputStream().use { output -> input.copyTo(output) }
+            val body = response.body!!
+            val total = body.contentLength()
+            if (total <= 0L) onProgress?.invoke(null) else onProgress?.invoke(0f)
+            body.byteStream().use { input ->
+                file.outputStream().use { output ->
+                    val buf = ByteArray(8192)
+                    var downloaded = 0L
+                    var lastReport = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        output.write(buf, 0, n)
+                        downloaded += n
+                        if (total > 0L && (downloaded - lastReport >= 32_768L || downloaded == total)) {
+                            lastReport = downloaded
+                            onProgress?.invoke((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                        }
+                    }
+                }
             }
         }
         return file

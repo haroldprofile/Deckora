@@ -19,7 +19,11 @@ data class CustomIrButton(
     val label: String,
     val frequencyHz: Int,
     val pattern: IntArray,
-    val role: CustomIrButtonRole = CustomIrButtonRole.CUSTOM
+    val role: CustomIrButtonRole = CustomIrButtonRole.CUSTOM,
+    val size: CustomIrButtonSize = CustomIrButtonSize.MEDIUM,
+    val shape: CustomIrButtonShape = CustomIrButtonShape.ROUNDED,
+    val iconId: String? = null,
+    val colorRole: CustomIrButtonColor = CustomIrButtonColor.NEUTRAL
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -28,7 +32,11 @@ data class CustomIrButton(
             label == other.label &&
             frequencyHz == other.frequencyHz &&
             pattern.contentEquals(other.pattern) &&
-            role == other.role
+            role == other.role &&
+            size == other.size &&
+            shape == other.shape &&
+            iconId == other.iconId &&
+            colorRole == other.colorRole
     }
 
     override fun hashCode(): Int {
@@ -37,6 +45,10 @@ data class CustomIrButton(
         result = 31 * result + frequencyHz
         result = 31 * result + pattern.contentHashCode()
         result = 31 * result + role.hashCode()
+        result = 31 * result + size.hashCode()
+        result = 31 * result + shape.hashCode()
+        result = 31 * result + (iconId?.hashCode() ?: 0)
+        result = 31 * result + colorRole.hashCode()
         return result
     }
 }
@@ -163,14 +175,17 @@ object CustomIrCodec {
         remote.buttons.forEach { b ->
             val patternArr = JSONArray()
             b.pattern.forEach { patternArr.put(it) }
-            buttonsArr.put(
-                JSONObject()
-                    .put("id", b.id)
-                    .put("label", b.label)
-                    .put("role", b.role.name)
-                    .put("frequencyHz", b.frequencyHz)
-                    .put("pattern", patternArr)
-            )
+            val btnObj = JSONObject()
+                .put("id", b.id)
+                .put("label", b.label)
+                .put("role", b.role.name)
+                .put("frequencyHz", b.frequencyHz)
+                .put("pattern", patternArr)
+            if (b.size != CustomIrButtonSize.MEDIUM) btnObj.put("size", b.size.name)
+            if (b.shape != CustomIrButtonShape.ROUNDED) btnObj.put("shape", b.shape.name)
+            if (!b.iconId.isNullOrBlank()) btnObj.put("iconId", b.iconId)
+            if (b.colorRole != CustomIrButtonColor.NEUTRAL) btnObj.put("colorRole", b.colorRole.name)
+            buttonsArr.put(btnObj)
         }
         return JSONObject()
             .put("id", remote.id)
@@ -218,12 +233,23 @@ object CustomIrCodec {
         val id = obj.optString("id", "").trim().ifEmpty { UUID.randomUUID().toString() }
         val roleName = obj.optString("role", CustomIrButtonRole.CUSTOM.name)
         val role = CustomIrButtonRole.values().firstOrNull { it.name == roleName } ?: CustomIrButtonRole.CUSTOM
+        val size = CustomIrButtonSize.values().firstOrNull { it.name == obj.optString("size", "") }
+            ?: CustomIrButtonSize.MEDIUM
+        val shape = CustomIrButtonShape.values().firstOrNull { it.name == obj.optString("shape", "") }
+            ?: CustomIrButtonShape.ROUNDED
+        val iconId = obj.optString("iconId", "").trim().takeIf { CustomIrButtonIcons.isValid(it) }
+        val colorRole = CustomIrButtonColor.values().firstOrNull { it.name == obj.optString("colorRole", "") }
+            ?: CustomIrButtonColor.NEUTRAL
         return CustomIrButton(
             id = id,
             label = label,
             frequencyHz = frequencyHz,
             pattern = pattern,
-            role = role
+            role = role,
+            size = size,
+            shape = shape,
+            iconId = iconId,
+            colorRole = colorRole
         )
     }
 }

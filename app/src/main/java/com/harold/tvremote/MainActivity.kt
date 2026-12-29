@@ -299,12 +299,12 @@ fun TvRemoteApp(
                                 .background(BgTop)
                                 .statusBarsPadding()
                         ) {
-                            if (activeOverlay.isNotEmpty() && vm.irSetupState == null) {
+                            if (activeOverlay.isNotEmpty() && vm.irSetupState == null && !vm.irBuilderOpen) {
                                 OverlayTopBar(
                                     title = if (activeOverlay == "devices") "Devices & Radar" else "Settings",
                                     onBack = { activeOverlay = "" }
                                 )
-                            } else if (shouldShowGlobalStatusBar(tab, isFullScreen, vm.irSetupState != null)) {
+                            } else if (shouldShowGlobalStatusBar(tab, isFullScreen, vm.irSetupState != null || vm.irBuilderOpen)) {
                                 StatusBar(
                                     vm = vm,
                                     onSwitchDevice = { activeOverlay = "devices" },
@@ -479,6 +479,11 @@ fun TvRemoteApp(
                             vm.fullScreenMode == FullScreenMode.KEYBOARD_TOUCHPAD -> FullScreenKeyboardTouchpad(vm)
                             vm.fullScreenMode == FullScreenMode.TOUCHPAD -> FullScreenTouchpad(vm)
                             vm.irSetupState != null -> IrSetupScreen(vm)
+                            vm.irBuilderOpen -> IrReplicateScreen(
+                                vm = vm,
+                                initialRemote = vm.irBuilderInitialRemote,
+                                onClose = { vm.closeIrBuilder() }
+                            )
                             activeOverlay == "devices" -> MyDevicePanel(
                                 vm = vm,
                                 onScanPcQr = { showQrScanner = true }
@@ -602,7 +607,7 @@ fun UpdateModalDialog(vm: RemoteViewModel) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (locked) {
-                    UpdateProgressIndicator(vm.updateText)
+                    UpdateProgressIndicator(vm.updateText, vm.updateProgress)
                     Text(
                         text = "Please wait while the update downloads. This window stays locked until the installer opens.",
                         color = TextDim,

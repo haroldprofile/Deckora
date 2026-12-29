@@ -415,6 +415,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var irSetupState by mutableStateOf<IrSetupUiState?>(null)
         private set
+    var irBuilderOpen by mutableStateOf(false)
+        private set
+    var irBuilderInitialRemote by mutableStateOf<CustomIrRemote?>(null)
+        private set
+    var updateProgress by mutableStateOf<Float?>(null)
+        private set
     var acPowerOn by mutableStateOf(false)
         private set
     var acTempC by mutableStateOf(AC_TEMP_DEFAULT)
@@ -2363,6 +2369,33 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         lastCapturedSignal = null
     }
 
+    fun openIrBuilder(initialRemote: CustomIrRemote? = null) {
+        irBuilderInitialRemote = initialRemote
+        irBuilderOpen = true
+    }
+
+    fun closeIrBuilder() {
+        if (captureBusy) cancelIrCapture()
+        irBuilderOpen = false
+        irBuilderInitialRemote = null
+    }
+
+    fun saveCustomIrDraft(remote: CustomIrRemote?) {
+        if (remote == null) {
+            store.saveCustomIrDraft(null)
+        } else {
+            try {
+                store.saveCustomIrDraft(CustomIrCodec.exportRemote(remote))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun loadCustomIrDraft(): CustomIrRemote? {
+        val raw = store.loadCustomIrDraft() ?: return null
+        return CustomIrCodec.importRemotes(raw).getOrNull()?.firstOrNull()
+    }
+
     fun exportCustomIrRemote(remote: CustomIrRemote): String =
         CustomIrCodec.exportRemote(remote)
 
@@ -2459,10 +2492,18 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         showUpdateModal = true
         updatingApp = true
         busy = true
+        updateProgress = null
         updateText = "Downloading ${info.version}..."
         thread {
             try {
-                val file = Updater.download(ctx, info.apkUrl)
+                val file = Updater.download(ctx, info.apkUrl) { frac ->
+                    mainHandler.post {
+                        updateProgress = frac
+                        if (frac != null) {
+                            updateText = "Downloading ${info.version}... ${(frac * 100).toInt()}%"
+                        }
+                    }
+                }
                 val started = Updater.install(ctx, file)
                 updateText = if (started) {
                     "Opening the installer..."
@@ -2474,6 +2515,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             } finally {
                 updatingApp = false
                 busy = false
+                updateProgress = null
             }
         }
     }

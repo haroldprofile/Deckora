@@ -60,13 +60,67 @@ class CustomIrXiaomiAndWidgetTest {
     }
 
     @Test
-    fun customRemoteWidgetGridResizesCleanlyAndGlassmorphismIsHiddenFromPicker() {
+    fun customRemoteWidgetGridResizesFreely2x1To5x5AndGlassmorphismIsHidden() {
+        assertEquals(1 to 2, CustomRemoteWidgetProvider.computeGridDimensions(110, 56))
         assertEquals(2 to 4, CustomRemoteWidgetProvider.computeGridDimensions(250, 110))
         assertEquals(3 to 4, CustomRemoteWidgetProvider.computeGridDimensions(260, 190))
         assertEquals(4 to 4, CustomRemoteWidgetProvider.computeGridDimensions(260, 260))
+        assertEquals(5 to 5, CustomRemoteWidgetProvider.computeGridDimensions(340, 320))
         assertEquals(2 to 3, CustomRemoteWidgetProvider.computeGridDimensions(180, 110))
 
         assertFalse(WidgetStyle.GLASSMORPHISM in WidgetStyle.selectableStyles)
         assertEquals(listOf(WidgetStyle.LIGHT, WidgetStyle.DARK), WidgetStyle.selectableStyles)
+    }
+
+    @Test
+    fun customIrButtonCustomizationRoundTripsAndIconCatalogHas40PlusUniqueIcons() {
+        assertTrue("Expected >= 40 built-in icons, got ${CustomIrButtonIcons.all.size}", CustomIrButtonIcons.all.size >= 40)
+        assertEquals(CustomIrButtonIcons.all.size, CustomIrButtonIcons.validIds.size)
+
+        val remote = CustomIrRemote(
+            id = "custom_styled",
+            name = "Styled Remote",
+            applianceType = "TV",
+            columns = 3,
+            buttons = listOf(
+                CustomIrButton(
+                    id = "btn1",
+                    label = "Power",
+                    frequencyHz = 38_000,
+                    pattern = intArrayOf(9000, 4500, 560, 560),
+                    role = CustomIrButtonRole.POWER,
+                    size = CustomIrButtonSize.WIDE,
+                    shape = CustomIrButtonShape.PILL,
+                    iconId = "power",
+                    colorRole = CustomIrButtonColor.DANGER
+                )
+            )
+        )
+        val exported = CustomIrCodec.exportRemote(remote)
+        val restored = CustomIrCodec.importRemotes(exported).getOrThrow().single()
+        val btn = restored.buttons.single()
+        assertEquals(CustomIrButtonSize.WIDE, btn.size)
+        assertEquals(CustomIrButtonShape.PILL, btn.shape)
+        assertEquals("power", btn.iconId)
+        assertEquals(CustomIrButtonColor.DANGER, btn.colorRole)
+    }
+
+    @Test
+    fun expandedIrDatabaseHas70PlusValidEncodedTemplatesAcrossAllCategories() {
+        val allProfiles = ApplianceCategory.values().flatMap { IrDatabase.profilesFor(it) }
+        assertTrue("Expected >= 70 IR templates, got ${allProfiles.size}", allProfiles.size >= 70)
+        assertEquals("All IR template IDs must be unique", allProfiles.size, allProfiles.map { it.id }.toSet().size)
+
+        ApplianceCategory.values().forEach { cat ->
+            val count = IrDatabase.profilesFor(cat).size
+            assertTrue("Category $cat should have >= 4 templates, got $count", count >= 4)
+        }
+        allProfiles.forEach { profile ->
+            assertTrue("Profile ${profile.id} must have at least 1 action", profile.actions.isNotEmpty())
+            profile.actions.values.forEach { spec ->
+                val encoded = IrProtocol.encode(spec)
+                assertTrue("Profile ${profile.id} encoded empty pattern", encoded.pattern.isNotEmpty())
+            }
+        }
     }
 }

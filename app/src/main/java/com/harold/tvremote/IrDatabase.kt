@@ -574,7 +574,7 @@ object IrDatabase {
                 IrAction.LED_WHITE to nec(0x00, 0x44)
             )
         ) to "Generic RGB"
-    )
+    ) + IrExtendedTemplates.profiles
 
     fun profilesFor(category: ApplianceCategory): List<IrProfile> =
         ensureLoaded().byCategory[category].orEmpty()

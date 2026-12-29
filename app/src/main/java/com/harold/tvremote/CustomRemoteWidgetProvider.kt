@@ -10,11 +10,12 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
+import androidx.compose.ui.graphics.toArgb
 import kotlin.concurrent.thread
 
 /**
- * Resizable home-screen widget displaying a chosen [CustomIrRemote]'s own buttons in a clean
- * Material 3 grid (4x2 default, expanding up to 16 buttons when resized).
+ * Fully resizable home-screen widget (2x1 up to 5x5, up to 25 buttons) displaying a chosen
+ * [CustomIrRemote]'s buttons with matching shape, color, and icon (hiding text when an icon is set).
  */
 class CustomRemoteWidgetProvider : AppWidgetProvider() {
 
@@ -84,26 +85,31 @@ class CustomRemoteWidgetProvider : AppWidgetProvider() {
             R.id.widget_crow_0,
             R.id.widget_crow_1,
             R.id.widget_crow_2,
-            R.id.widget_crow_3
+            R.id.widget_crow_3,
+            R.id.widget_crow_4
         )
         private val BTN_IDS = intArrayOf(
-            R.id.widget_cbtn_0, R.id.widget_cbtn_1, R.id.widget_cbtn_2, R.id.widget_cbtn_3,
-            R.id.widget_cbtn_4, R.id.widget_cbtn_5, R.id.widget_cbtn_6, R.id.widget_cbtn_7,
-            R.id.widget_cbtn_8, R.id.widget_cbtn_9, R.id.widget_cbtn_10, R.id.widget_cbtn_11,
-            R.id.widget_cbtn_12, R.id.widget_cbtn_13, R.id.widget_cbtn_14, R.id.widget_cbtn_15
+            R.id.widget_cbtn_0, R.id.widget_cbtn_1, R.id.widget_cbtn_2, R.id.widget_cbtn_3, R.id.widget_cbtn_4,
+            R.id.widget_cbtn_5, R.id.widget_cbtn_6, R.id.widget_cbtn_7, R.id.widget_cbtn_8, R.id.widget_cbtn_9,
+            R.id.widget_cbtn_10, R.id.widget_cbtn_11, R.id.widget_cbtn_12, R.id.widget_cbtn_13, R.id.widget_cbtn_14,
+            R.id.widget_cbtn_15, R.id.widget_cbtn_16, R.id.widget_cbtn_17, R.id.widget_cbtn_18, R.id.widget_cbtn_19,
+            R.id.widget_cbtn_20, R.id.widget_cbtn_21, R.id.widget_cbtn_22, R.id.widget_cbtn_23, R.id.widget_cbtn_24
         )
 
-        /** Computes how many rows (2..4) and columns (2..4) fit cleanly at the widget's current dp size. */
+        /** Computes rows (1..5) and columns (2..5) freely from current launcher widget dp size. */
         internal fun computeGridDimensions(minWidthDp: Int, minHeightDp: Int): Pair<Int, Int> {
             val cols = when {
+                minWidthDp >= 320 -> 5
                 minWidthDp >= 240 -> 4
                 minWidthDp >= 170 -> 3
                 else -> 2
             }
             val rows = when {
+                minHeightDp >= 300 -> 5
                 minHeightDp >= 240 -> 4
                 minHeightDp >= 175 -> 3
-                else -> 2
+                minHeightDp >= 100 -> 2
+                else -> 1
             }
             return rows to cols
         }
@@ -125,7 +131,8 @@ class CustomRemoteWidgetProvider : AppWidgetProvider() {
             val cfg = store.loadCustomRemoteWidgetConfig(appWidgetId)
             val remotes = store.loadCustomIrRemotes()
             val remote = remotes.firstOrNull { it.id == cfg?.deviceId } ?: remotes.firstOrNull()
-            val style = if (cfg?.style == WidgetStyle.LIGHT) WidgetStyle.LIGHT else WidgetStyle.DARK
+            val isLight = cfg?.style == WidgetStyle.LIGHT
+            val palette = if (isLight) LightTvPalette else DarkTvPalette
 
             val options = manager.getAppWidgetOptions(appWidgetId)
             val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
@@ -133,12 +140,12 @@ class CustomRemoteWidgetProvider : AppWidgetProvider() {
             val (visibleRows, visibleCols) = computeGridDimensions(minW, minH)
 
             val views = RemoteViews(context.packageName, R.layout.widget_custom_remote)
-            val bgRes = if (style == WidgetStyle.LIGHT) R.drawable.widget_bg_light else R.drawable.widget_bg_dark
-            val btnRes = if (style == WidgetStyle.LIGHT) R.drawable.widget_btn_light else R.drawable.widget_btn_dark
-            val titleColor = if (style == WidgetStyle.LIGHT) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
-            val subColor = if (style == WidgetStyle.LIGHT) Color.parseColor("#475569") else Color.parseColor("#94A3B8")
+            val bgRes = if (isLight) R.drawable.widget_bg_light else R.drawable.widget_bg_dark
+            val titleColor = if (isLight) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+            val subColor = if (isLight) Color.parseColor("#475569") else Color.parseColor("#94A3B8")
 
             views.setInt(R.id.widget_custom_root, "setBackgroundResource", bgRes)
+            views.setViewVisibility(R.id.widget_custom_header, if (visibleRows == 1) View.GONE else View.VISIBLE)
             views.setTextViewText(R.id.widget_custom_title, remote?.name ?: "No Custom Remote")
             views.setTextColor(R.id.widget_custom_title, titleColor)
             views.setTextViewText(
@@ -147,7 +154,6 @@ class CustomRemoteWidgetProvider : AppWidgetProvider() {
             )
             views.setTextColor(R.id.widget_custom_subtitle, subColor)
 
-            // Header opens Deckora
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
@@ -161,22 +167,28 @@ class CustomRemoteWidgetProvider : AppWidgetProvider() {
 
             val buttons = remote?.buttons.orEmpty()
             var btnIdx = 0
-            for (r in 0 until 4) {
+            val cellW = (minW / visibleCols).coerceIn(56, 140) * 2
+            val cellH = ((minH - 28).coerceAtLeast(48) / visibleRows).coerceIn(48, 120) * 2
+            for (r in 0 until 5) {
                 val rowHasAny = r < visibleRows && btnIdx < buttons.size
                 views.setViewVisibility(ROW_IDS[r], if (rowHasAny) View.VISIBLE else View.GONE)
-                for (c in 0 until 4) {
-                    val slotId = BTN_IDS[r * 4 + c]
+                for (c in 0 until 5) {
+                    val slotId = BTN_IDS[r * 5 + c]
                     if (rowHasAny && c < visibleCols && btnIdx < buttons.size) {
                         val button = buttons[btnIdx++]
-                        val isPower = button.role == CustomIrButtonRole.POWER
-                        views.setViewVisibility(slotId, View.VISIBLE)
-                        views.setTextViewText(slotId, button.label)
-                        views.setInt(
-                            slotId,
-                            "setBackgroundResource",
-                            if (isPower) R.drawable.widget_btn_power else btnRes
+                        val baseCompose = button.colorRole.resolveColor(palette, button.role)
+                        val fgCompose = resolveKeyLabelColor(baseCompose, palette)
+                        val bmp = CustomIrWidgetButtonRenderer.renderButtonBitmap(
+                            button = button,
+                            widthPx = cellW,
+                            heightPx = cellH,
+                            bgColorInt = baseCompose.toArgb(),
+                            fgColorInt = fgCompose.toArgb(),
+                            borderColorInt = palette.borderSubtle.toArgb()
                         )
-                        views.setTextColor(slotId, if (isPower) Color.WHITE else titleColor)
+                        views.setViewVisibility(slotId, View.VISIBLE)
+                        views.setImageViewBitmap(slotId, bmp)
+                        views.setContentDescription(slotId, button.label)
 
                         val cmdIntent = Intent(context, CustomRemoteWidgetProvider::class.java).apply {
                             action = ACTION_CUSTOM_WIDGET_BUTTON
@@ -185,7 +197,7 @@ class CustomRemoteWidgetProvider : AppWidgetProvider() {
                         }
                         val pi = PendingIntent.getBroadcast(
                             context,
-                            appWidgetId * 100 + (r * 4 + c),
+                            appWidgetId * 100 + (r * 5 + c),
                             cmdIntent,
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                         )

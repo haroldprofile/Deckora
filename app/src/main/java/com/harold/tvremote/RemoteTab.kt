@@ -81,6 +81,10 @@ fun RemoteTab(
                 showAppliancePicker = false
                 onOpenDevices()
             },
+            onOpenCustomIr = {
+                showAppliancePicker = false
+                vm.openIrBuilder(vm.selectedCustomIrRemote)
+            },
             onDismiss = { showAppliancePicker = false }
         )
     }
@@ -216,7 +220,7 @@ fun RemoteTab(
                         ) { if (!vm.busy) vm.installUpdate() }
                     }
                     AnimatedVisibility(visible = vm.busy) {
-                        UpdateProgressIndicator(vm.updateText)
+                        UpdateProgressIndicator(vm.updateText, vm.updateProgress)
                     }
                 }
             }
@@ -842,16 +846,7 @@ private fun MediaTransportPillButton(
 
 @Composable
 private fun IrHeaderCard(vm: RemoteViewModel) {
-    var showBuilder by remember { mutableStateOf(false) }
     val activeCustom = vm.selectedCustomIrRemote
-
-    if (showBuilder) {
-        IrReplicateDialog(
-            vm = vm,
-            onDismiss = { showBuilder = false },
-            initialRemote = activeCustom
-        )
-    }
 
     Card3D(
         cornerRadius = 20.dp,
@@ -902,7 +897,7 @@ private fun IrHeaderCard(vm: RemoteViewModel) {
                     modifier = Modifier.width(124.dp),
                     faceHeight = 48.dp,
                     fontSize = 12.sp
-                ) { showBuilder = true }
+                ) { vm.openIrBuilder(activeCustom) }
             }
         }
         if (activeCustom != null) {
@@ -935,28 +930,76 @@ private fun IrHeaderCard(vm: RemoteViewModel) {
 
 @Composable
 private fun CustomIrRemoteGrid(vm: RemoteViewModel, remote: CustomIrRemote) {
+    val palette = LocalTvPalette.current
     val cols = remote.columns.coerceIn(1, 4)
     Card3D(
-        cornerRadius = 20.dp,
+        cornerRadius = 24.dp,
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (remote.buttons.isEmpty()) {
             Text("No buttons configured yet. Tap Replicate IR to add buttons.", color = TextDim, fontSize = 13.sp)
         } else {
-            remote.buttons.chunked(cols).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { button ->
-                        Key3D(
-                            label = button.label,
-                            modifier = Modifier.weight(1f),
-                            base = if (button.role == CustomIrButtonRole.POWER) Danger else KeyBase,
-                            faceHeight = 50.dp,
-                            fontSize = 13.sp
-                        ) { vm.sendCustomIrButton(button) }
+            // Pack buttons into rows respecting WIDE (colSpan = 2)
+            val rows = mutableListOf<List<Pair<CustomIrButton, Int>>>()
+            var currentRow = mutableListOf<Pair<CustomIrButton, Int>>()
+            var used = 0
+            remote.buttons.forEach { button ->
+                val span = button.size.colSpan.coerceAtMost(cols)
+                if (used + span > cols && currentRow.isNotEmpty()) {
+                    rows.add(currentRow)
+                    currentRow = mutableListOf()
+                    used = 0
+                }
+                currentRow.add(button to span)
+                used += span
+            }
+            if (currentRow.isNotEmpty()) rows.add(currentRow)
+
+            rows.forEach { row ->
+                val rowUsed = row.sumOf { it.second }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    row.forEach { (button, span) ->
+                        val baseColor = button.colorRole.resolveColor(palette, button.role)
+                        val labelColor = resolveKeyLabelColor(baseColor, palette)
+                        val shape = button.shape.toComposeShape()
+                        val heightDp = button.size.heightDp.dp
+                        val validIcon = button.iconId?.takeIf { CustomIrButtonIcons.isValid(it) }
+                        if (validIcon != null) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(span.toFloat())
+                                    .height(heightDp)
+                                    .clip(shape)
+                                    .background(baseColor, shape)
+                                    .border(1.dp, palette.borderSubtle, shape)
+                                    .semantics { contentDescription = button.label }
+                                    .clickable(role = Role.Button) { vm.sendCustomIrButton(button) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CustomIrVectorIcon(
+                                    iconId = validIcon,
+                                    tint = labelColor,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        } else {
+                            Key3D(
+                                label = button.label,
+                                modifier = Modifier.weight(span.toFloat()),
+                                base = baseColor,
+                                faceHeight = heightDp,
+                                shape = shape,
+                                fontSize = 13.sp
+                            ) { vm.sendCustomIrButton(button) }
+                        }
                     }
-                    repeat(cols - row.size) {
-                        Spacer(modifier = Modifier.weight(1f))
+                    if (rowUsed < cols) {
+                        Spacer(modifier = Modifier.weight((cols - rowUsed).toFloat()))
                     }
                 }
             }
