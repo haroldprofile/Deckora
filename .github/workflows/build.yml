@@ -119,4 +119,4 @@ jobs:
       - name: Publish GitHub release (Android APK + Windows Companion EXE)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release-assets/* --title "Deckora ${GITHUB_REF_NAME#v}" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" release-assets/* --repo "$GITHUB_REPOSITORY" --title "Deckora ${GITHUB_REF_NAME#v}" --generate-notes
