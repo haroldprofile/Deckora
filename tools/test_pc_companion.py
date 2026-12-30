@@ -365,17 +365,23 @@ class MediaVolumeAndCoverArtTests(unittest.TestCase):
         self.assertTrue(mh.dispatch_media_action("vlc", "speed_up", backend))
         self.assertTrue(mh.dispatch_media_action("spotify", "like", backend))
         self.assertTrue(mh.dispatch_media_action("auto", "theater", backend, detected_player="youtube"))
+        self.assertTrue(mh.dispatch_media_action("youtube", "fullscreen", backend))
+        self.assertTrue(mh.dispatch_media_action("netflix", "fullscreen", backend))
+        self.assertTrue(mh.dispatch_media_action("vlc", "fullscreen", backend))
+        self.assertTrue(mh.dispatch_media_action("generic", "fullscreen", backend))
         self.assertFalse(mh.dispatch_media_action("youtube", "nonexistent_action", backend))
 
-        self.assertIn(("text", "j", 0), backend.events)
-        self.assertIn(("text", "l", 0), backend.events)
+        # Single-key media shortcuts must emit real HID combo events (real Windows VKs), not KEYEVENTF_UNICODE text
+        self.assertIn(("combo", 0, 0x0D), backend.events)  # J (YouTube seek_back)
+        self.assertIn(("combo", 0, 0x0F), backend.events)  # L (YouTube seek_fwd)
+        self.assertIn(("combo", 0, 0x09), backend.events)  # F (Fullscreen)
         self.assertIn(("combo", mh.MOD_SHIFT, 0x37), backend.events)
         self.assertIn(("combo", mh.MOD_SHIFT, 0x11), backend.events)
-        self.assertIn(("text", "s", 0), backend.events)
+        self.assertIn(("combo", 0, 0x16), backend.events)  # S (Netflix skip_intro)
         self.assertIn(("combo", mh.MOD_ALT, 0x4F), backend.events)
-        self.assertIn(("text", "]", 0), backend.events)
+        self.assertIn(("combo", 0, 0x30), backend.events)  # ] (VLC speed_up)
         self.assertIn(("combo", mh.MOD_ALT | mh.MOD_SHIFT, 0x05), backend.events)
-        self.assertIn(("text", "t", 0), backend.events)
+        self.assertIn(("combo", 0, 0x17), backend.events)  # T (YouTube theater)
 
     def test_now_playing_stopped_and_cover_art_bounds_and_hash_caching(self):
         cache = mh.ArtworkCache()

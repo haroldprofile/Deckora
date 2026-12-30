@@ -292,6 +292,49 @@ object ClipboardImageCodec {
 }
 
 /**
+ * Thread-safe SHA-256 loop guard for bidirectional automatic clipboard sync.
+ * Prevents echo loops when a clip written from the remote peer fires local clipboard listeners.
+ */
+class ClipboardAutoSyncGuard {
+    private val lock = Any()
+    private var lastSyncedHash: String = ""
+
+    fun shouldSyncText(text: String): Boolean {
+        if (text.isEmpty()) return false
+        return shouldSyncBytes(text.toByteArray(Charsets.UTF_8))
+    }
+
+    fun shouldSyncBytes(bytes: ByteArray): Boolean {
+        if (bytes.isEmpty()) return false
+        val hash = ClipboardImageCodec.sha256Hex(bytes)
+        synchronized(lock) {
+            if (hash == lastSyncedHash) return false
+            lastSyncedHash = hash
+            return true
+        }
+    }
+
+    fun recordExternalText(text: String) {
+        if (text.isEmpty()) return
+        recordExternalBytes(text.toByteArray(Charsets.UTF_8))
+    }
+
+    fun recordExternalBytes(bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        val hash = ClipboardImageCodec.sha256Hex(bytes)
+        synchronized(lock) {
+            lastSyncedHash = hash
+        }
+    }
+
+    fun reset() {
+        synchronized(lock) {
+            lastSyncedHash = ""
+        }
+    }
+}
+
+/**
  * Thread-safe shared clipboard & screenshot hub state used by [MjpegHttpServer] (`/clipboard`,
  * `/api/clipboard`) and Deckora's Copy & Paste UI.
  */

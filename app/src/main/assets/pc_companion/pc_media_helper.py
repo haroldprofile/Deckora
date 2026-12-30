@@ -295,15 +295,15 @@ def dispatch_media_action(
     if prof == "youtube":
         mapping = {
             "play_pause": ("named", "media_play_pause"),
-            "seek_back": ("text", "j"),
-            "seek_fwd": ("text", "l"),
-            "fullscreen": ("text", "f"),
-            "theater": ("text", "t"),
-            "miniplayer": ("text", "i"),
-            "captions": ("text", "c"),
+            "seek_back": ("combo", (0, 0x0D)),           # J
+            "seek_fwd": ("combo", (0, 0x0F)),            # L
+            "fullscreen": ("combo", (0, 0x09)),          # F
+            "theater": ("combo", (0, 0x17)),             # T
+            "miniplayer": ("combo", (0, 0x0C)),          # I
+            "captions": ("combo", (0, 0x06)),            # C
             "speed_down": ("combo", (MOD_SHIFT, 0x36)),  # Shift+,
             "speed_up": ("combo", (MOD_SHIFT, 0x37)),    # Shift+.
-            "mute": ("text", "m"),
+            "mute": ("combo", (0, 0x10)),                # M
             "next": ("combo", (MOD_SHIFT, 0x11)),        # Shift+N
             "prev": ("combo", (MOD_SHIFT, 0x13)),        # Shift+P
             "stop": ("named", "media_stop"),
@@ -313,11 +313,11 @@ def dispatch_media_action(
             "play_pause": ("named", "space"),
             "seek_back": ("named", "left"),
             "seek_fwd": ("named", "right"),
-            "fullscreen": ("text", "f"),
-            "skip_intro": ("text", "s"),
-            "mute": ("text", "m"),
-            "captions": ("text", "c"),
-            "audio_track": ("text", "a"),
+            "fullscreen": ("combo", (0, 0x09)),          # F
+            "skip_intro": ("combo", (0, 0x16)),          # S
+            "mute": ("combo", (0, 0x10)),                # M
+            "captions": ("combo", (0, 0x06)),            # C
+            "audio_track": ("combo", (0, 0x04)),         # A
             "next": ("named", "media_next"),
             "prev": ("named", "media_previous"),
             "stop": ("named", "media_stop"),
@@ -327,16 +327,16 @@ def dispatch_media_action(
             "play_pause": ("named", "space"),
             "seek_back": ("combo", (MOD_ALT, 0x50)),     # Alt+Left
             "seek_fwd": ("combo", (MOD_ALT, 0x4F)),      # Alt+Right
-            "fullscreen": ("text", "f"),
-            "captions": ("text", "v"),
-            "audio_track": ("text", "b"),
-            "aspect_ratio": ("text", "a"),
-            "speed_down": ("text", "["),
-            "speed_up": ("text", "]"),
-            "stop": ("text", "s"),
-            "next": ("text", "n"),
-            "prev": ("text", "p"),
-            "mute": ("text", "m"),
+            "fullscreen": ("combo", (0, 0x09)),          # F
+            "captions": ("combo", (0, 0x19)),            # V
+            "audio_track": ("combo", (0, 0x05)),         # B
+            "aspect_ratio": ("combo", (0, 0x04)),        # A
+            "speed_down": ("combo", (0, 0x2F)),          # [
+            "speed_up": ("combo", (0, 0x30)),            # ]
+            "stop": ("combo", (0, 0x16)),                # S
+            "next": ("combo", (0, 0x11)),                # N
+            "prev": ("combo", (0, 0x13)),                # P
+            "mute": ("combo", (0, 0x10)),                # M
         }
     elif prof == "spotify":
         mapping = {
@@ -360,7 +360,7 @@ def dispatch_media_action(
             "mute": ("named", "volume_mute"),
             "seek_back": ("named", "left"),
             "seek_fwd": ("named", "right"),
-            "fullscreen": ("text", "f"),
+            "fullscreen": ("combo", (0, 0x09)),          # F (real VK_F)
         }
 
     spec = mapping.get(act)
@@ -398,10 +398,10 @@ def dispatch_presentation_key_fallback(mode: str, action: str, backend) -> bool:
             backend.send_named_key("esc")
             return True
         if act == "black_screen":
-            backend.send_text("b", 0)
+            backend.send_combo(0, 0x05)  # B
             return True
         if act == "white_screen":
-            backend.send_text("w", 0)
+            backend.send_combo(0, 0x1A)  # W
             return True
         if act == "page_up":
             backend.send_named_key("page_up")

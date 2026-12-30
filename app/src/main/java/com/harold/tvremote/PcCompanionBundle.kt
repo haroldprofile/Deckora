@@ -24,7 +24,9 @@ object PcCompanionBundle {
         "pc_media_helper.py",
         "pc_spotlight.py",
         "pc_qr.py",
-        "pc_relay_server.py"
+        "pc_relay_server.py",
+        "pc_webcam_bridge.py",
+        "pc_audio_sender.py"
     )
 
     const val ASSET_DIR = "pc_companion"
@@ -76,15 +78,34 @@ object PcCompanionBundle {
         }
     }
 
-    fun downloadQrUrl(phoneIp: String, hubPort: Int = MjpegHttpServer.DEFAULT_PORT, preferExeRelease: Boolean = false): String {
-        if (preferExeRelease) return WebHubTheme.GITHUB_RELEASES_URL
-        val cleanIp = phoneIp.trim()
-        return if (cleanIp.isNotEmpty()) {
-            "http://$cleanIp:$hubPort/download/$DOWNLOAD_FILENAME"
+    fun companionExeDownloadUrl(cachedAssetUrl: String? = Updater.latestCompanionExeUrl): String {
+        val clean = cachedAssetUrl?.trim().orEmpty()
+        return if (clean.startsWith("https://") || clean.startsWith("http://")) {
+            clean
         } else {
             WebHubTheme.GITHUB_RELEASES_URL
         }
     }
+
+    fun downloadQrUrl(phoneIp: String, hubPort: Int = MjpegHttpServer.DEFAULT_PORT, preferExeRelease: Boolean = false): String {
+        if (preferExeRelease) return companionExeDownloadUrl()
+        val cleanIp = phoneIp.trim()
+        return if (cleanIp.isNotEmpty()) {
+            "http://$cleanIp:$hubPort/download/$DOWNLOAD_FILENAME"
+        } else {
+            companionExeDownloadUrl()
+        }
+    }
+
+    fun createCompanionLinkShareIntent(url: String = companionExeDownloadUrl()): Intent =
+        Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Download Deckora Companion for Windows")
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "Download Deckora Companion (.exe) for Windows to pair with Deckora Android:\n$url"
+            )
+        }
 
     fun writeBundleFile(context: Context): File? {
         val bytes = getOrBuildZipFromContext(context) ?: return null

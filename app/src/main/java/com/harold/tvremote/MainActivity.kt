@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,7 +31,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
@@ -575,86 +580,269 @@ private fun NoticeBanner(notice: String, modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun UpdateModalDialog(vm: RemoteViewModel) {
     val info = vm.updateInfo
-    val locked = vm.updatingApp
-    AlertDialog(
-        onDismissRequest = { if (!locked) vm.dismissUpdateModal() },
-        modifier = Modifier.border(1.dp, BorderSubtle, RoundedCornerShape(24.dp)),
+    val installing = vm.updatingApp
+    val palette = LocalTvPalette.current
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { vm.dismissUpdateModal() },
         properties = DialogProperties(
-            dismissOnBackPress = !locked,
-            dismissOnClickOutside = !locked
-        ),
-        containerColor = PanelElevated,
-        shape = RoundedCornerShape(24.dp),
-        title = {
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.bgTop)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        ) {
+            // Top back arrow bar (Meld-style)
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable { vm.dismissUpdateModal() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlassIconBack(tint = palette.textMain, modifier = Modifier.size(22.dp))
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(
-                    text = if (locked) "Updating Deckora" else "Update available",
-                    color = TextMain,
+                    text = if (installing) "Installing the update" else "Update available",
+                    color = palette.textMain,
+                    fontSize = 30.sp,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp
+                    lineHeight = 36.sp
                 )
+
+                // Wavy progress indicator + status caption
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val progress = vm.updateProgress
+                    if (installing) {
+                        if (progress != null) {
+                            androidx.compose.material3.LinearWavyProgressIndicator(
+                                progress = { progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = palette.accent,
+                                trackColor = palette.keyBase
+                            )
+                        } else {
+                            androidx.compose.material3.LinearWavyProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = palette.accent,
+                                trackColor = palette.keyBase
+                            )
+                        }
+                    }
+                    val caption = vm.updateText.ifBlank {
+                        "Confirm the system update prompt if shown. Deckora will close briefly while Android applies the update."
+                    }
+                    Text(
+                        text = caption,
+                        color = if (caption.startsWith("Update failed")) palette.dangerText else palette.textDim,
+                        fontSize = 13.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // Bento metadata cards: Version (full width) + Update size & Date (side by side)
                 if (info != null) {
-                    Badge3D(text = "v${info.version}", tone = Accent)
-                }
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (locked) {
-                    UpdateProgressIndicator(vm.updateText, vm.updateProgress)
-                    Text(
-                        text = "Please wait while the update downloads. This window stays locked until the installer opens.",
-                        color = TextDim,
-                        fontSize = 13.sp
-                    )
-                } else {
-                    Text(
-                        text = "Version ${info?.version.orEmpty()} is ready to install (you have ${vm.currentVersion()}).",
-                        color = TextMain,
-                        fontSize = 14.sp
-                    )
-                    if (!info?.notes.isNullOrBlank()) {
-                        Text(
-                            text = info!!.notes.take(400),
-                            color = TextDim,
-                            fontSize = 12.sp
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp))
+                                .background(palette.primaryContainer)
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Deckora version",
+                                color = palette.onPrimaryContainer.copy(alpha = 0.85f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = info.version,
+                                color = palette.onPrimaryContainer,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 6.dp))
+                                    .background(palette.panelElevated)
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Update size",
+                                    color = palette.textDim,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = Updater.formatUpdateSize(info.sizeBytes),
+                                    color = palette.textMain,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 6.dp, bottomEnd = 24.dp))
+                                    .background(palette.panelElevated)
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Date",
+                                    color = palette.textDim,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = info.publishedDate.ifBlank { "Latest" },
+                                    color = palette.textMain,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
-                    if (vm.updateText.startsWith("Update failed") || vm.updateText.startsWith("Allow installs")) {
-                        Text(
-                            text = vm.updateText,
-                            color = Warn,
-                            fontSize = 12.sp
-                        )
-                    }
                 }
+
+                // Changelog section
+                Text(
+                    text = "Changelog",
+                    color = palette.textMain,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                UpdateChangelogContent(
+                    notes = info?.notes.orEmpty().ifBlank { "Bug fixes and performance improvements." },
+                    palette = palette
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
             }
-        },
-        confirmButton = {
-            if (!locked && info != null) {
-                Key3D(
-                    label = "Update now",
-                    modifier = Modifier.width(132.dp),
-                    base = Accent,
-                    faceHeight = 48.dp,
-                    fontSize = 14.sp
-                ) { vm.installUpdate() }
-            }
-        },
-        dismissButton = {
-            if (!locked) {
-                TextButton(onClick = { vm.dismissUpdateModal() }) {
-                    Text("Later", color = TextDim)
+
+            // Bottom full-width pill action button (Cancel while downloading/installing, Install when ready)
+            val pillShape = RoundedCornerShape(50)
+            if (installing) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(pillShape)
+                        .background(palette.bgTop, pillShape)
+                        .border(1.5.dp, palette.borderSubtle, pillShape)
+                        .clickable { vm.cancelUpdateDownload() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Cancel",
+                        color = palette.textMain,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else if (info != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(pillShape)
+                        .background(palette.accent, pillShape)
+                        .clickable { vm.installUpdate() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Install",
+                        color = palette.onAccent,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
-    )
+    }
+}
+
+@Composable
+private fun UpdateChangelogContent(notes: String, palette: TvPalette) {
+    val lines = remember(notes) { notes.replace("\r\n", "\n").lines() }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        lines.forEach { raw ->
+            val trimmed = raw.trim()
+            when {
+                trimmed.isEmpty() -> Spacer(modifier = Modifier.height(2.dp))
+                trimmed.startsWith("### ") -> Text(
+                    text = trimmed.removePrefix("### ").trim(),
+                    color = palette.textMain,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                trimmed.startsWith("## ") || trimmed.startsWith("# ") -> Text(
+                    text = trimmed.trimStart('#').trim(),
+                    color = palette.textMain,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                    val body = trimmed.drop(2).trim()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("•", color = palette.accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = body.replace("**", "").replace("`", ""),
+                            color = palette.textMain,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                else -> Text(
+                    text = trimmed.replace("**", "").replace("`", ""),
+                    color = palette.textDim,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            }
+        }
+    }
 }
 
 @Composable

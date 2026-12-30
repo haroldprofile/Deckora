@@ -77,7 +77,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "VERSION=$v"
 
       - name: Install companion dependencies & PyInstaller
-        run: python -m pip install --upgrade pip pyinstaller pynput pillow pystray
+        run: python -m pip install --upgrade pip pyinstaller pynput pillow pystray numpy pyvirtualcam pyaudiowpatch
 
       - name: Run Python companion unit tests
         run: python -W error -m unittest discover -s tools -p "test_*.py" -v
@@ -91,8 +91,13 @@ jobs:
             --hidden-import pc_media_helper `
             --hidden-import pc_spotlight `
             --hidden-import pc_relay_server `
+            --hidden-import pc_webcam_bridge `
+            --hidden-import pc_audio_sender `
             --hidden-import pystray `
             --hidden-import PIL `
+            --hidden-import numpy `
+            --hidden-import pyvirtualcam `
+            --hidden-import pyaudiowpatch `
             tools/deckora_companion.py
           Copy-Item "dist/DeckoraCompanion.exe" "DeckoraCompanion-$env:VERSION.exe"
 

@@ -3,7 +3,10 @@ package com.harold.tvremote
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -23,10 +26,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -265,22 +273,84 @@ fun FileTransferPanel(vm: RemoteViewModel) {
                 }
             }
             if (vm.stagedSharedFiles.isNotEmpty()) {
-                Text("Shared & Received Files", color = TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                vm.stagedSharedFiles.take(6).forEach { file ->
+                var selectedIds by remember(vm.stagedSharedFiles) { mutableStateOf(emptySet<String>()) }
+                val allSelected = selectedIds.size == vm.stagedSharedFiles.size && vm.stagedSharedFiles.isNotEmpty()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clickable {
+                                selectedIds = if (allSelected) emptySet() else vm.stagedSharedFiles.map { it.id }.toSet()
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = allSelected,
+                            onCheckedChange = { checked ->
+                                selectedIds = if (checked) vm.stagedSharedFiles.map { it.id }.toSet() else emptySet()
+                            }
+                        )
+                        Text(
+                            text = "Select All (${selectedIds.size}/${vm.stagedSharedFiles.size})",
+                            color = TextMain,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Key3D(
+                        label = "Share Selected",
+                        modifier = Modifier.width(126.dp),
+                        base = if (selectedIds.isNotEmpty()) Accent else KeyBase,
+                        faceHeight = 42.dp,
+                        fontSize = 11.sp
+                    ) {
+                        val chosen = vm.stagedSharedFiles.filter { it.id in selectedIds && it.file.isFile }
+                        if (chosen.isNotEmpty()) {
+                            try {
+                                val uris = ArrayList<Uri>(chosen.map { f ->
+                                    FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f.file)
+                                })
+                                val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                    type = "*/*"
+                                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                ctx.startActivity(Intent.createChooser(intent, "Share ${chosen.size} files"))
+                            } catch (e: Exception) {
+                                Toast.makeText(ctx, "Could not share files: ${e.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+                vm.stagedSharedFiles.take(12).forEach { file ->
+                    val checked = file.id in selectedIds
                     val rowShape = RoundedCornerShape(12.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(PanelElevated, rowShape)
-                            .border(1.dp, BorderSubtle, rowShape)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .clip(rowShape)
+                            .background(if (checked) PrimaryContainer else PanelElevated, rowShape)
+                            .border(1.dp, if (checked) Accent else BorderSubtle, rowShape)
+                            .clickable {
+                                selectedIds = if (checked) selectedIds - file.id else selectedIds + file.id
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { isChecked ->
+                                selectedIds = if (isChecked) selectedIds + file.id else selectedIds - file.id
+                            }
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = file.fileName,
-                                color = TextMain,
+                                color = if (checked) OnPrimaryContainer else TextMain,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -288,7 +358,7 @@ fun FileTransferPanel(vm: RemoteViewModel) {
                             )
                             Text(
                                 text = formatTransferBytes(file.sizeBytes),
-                                color = TextDim,
+                                color = if (checked) OnPrimaryContainer else TextDim,
                                 fontSize = 11.sp
                             )
                         }

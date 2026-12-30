@@ -60,7 +60,9 @@ class PcCompanionBundleTest {
             "pc_media_helper.py",
             "pc_spotlight.py",
             "pc_qr.py",
-            "pc_relay_server.py"
+            "pc_relay_server.py",
+            "pc_webcam_bridge.py",
+            "pc_audio_sender.py"
         )
         assertEquals(expectedFiles, PcCompanionBundle.COMPANION_FILES)
         assertEquals(

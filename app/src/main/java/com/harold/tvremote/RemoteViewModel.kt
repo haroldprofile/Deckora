@@ -163,6 +163,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     var clipboardStatusMessage by mutableStateOf("")
         private set
     var clipboardHistory by mutableStateOf(store.loadClipboardHistory())
+    var autoClipboardSync by mutableStateOf(store.loadAutoClipboardSync())
+    private val clipboardAutoSyncGuard = ClipboardAutoSyncGuard()
+    private val primaryClipChangedListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
+        if (autoClipboardSync) {
+            syncPhoneClipboardIfChanged()
+        }
+    }
+    private var clipListenerRegistered = false
         private set
     private var _screenshotSourceMode by mutableStateOf("Both")
     val screenshotSourceMode: String
@@ -547,12 +555,18 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         fileRegistryUnsubscribe = WebHubFileRegistry.addListener { files ->
             mainHandler.post { stagedSharedFiles = files }
         }
+        try {
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cm?.addPrimaryClipChangedListener(primaryClipChangedListener)
+            clipListenerRegistered = true
+        } catch (_: Exception) {
+        }
         refreshFileTransferTransports()
         refreshInviteConnectivity()
         if (shouldAutoConnect(connectionMode, ip, btAddress, wifiInputHost, _wifiInputRemoteEndpoint.value)) {
             connect()
         }
-        checkUpdate()
+        checkUpdate(autoInstall = false)
     }
 
     // ---- connection ----
@@ -1121,6 +1135,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onAppForegrounded(nowMs: Long = System.currentTimeMillis()) {
         attemptAutoReconnect(nowMs)
+        if (autoClipboardSync) {
+            mainHandler.postDelayed({ syncPhoneClipboardIfChanged() }, 250L)
+        }
     }
 
     private fun attemptAutoReconnect(nowMs: Long) {
@@ -2457,15 +2474,25 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun dismissUpdateModal() {
-        if (!updatingApp) {
-            showUpdateModal = false
+        if (updatingApp) {
+            cancelUpdateDownload()
         }
+        showUpdateModal = false
     }
 
-    fun checkUpdate() {
+    fun cancelUpdateDownload() {
+        Updater.cancelDownload()
+        updatingApp = false
+        busy = false
+        updateProgress = null
+        updateText = "Update cancelled."
+    }
+
+    fun checkUpdate(autoInstall: Boolean = true) {
         busy = true
         updateText = "Checking for updates..."
         thread {
+            var shouldAutoInstall = false
             try {
                 val info = Updater.fetchLatest()
                 val current = currentVersion()
@@ -2474,8 +2501,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     updateText = "No release found. The repository must be public."
                 } else if (Updater.isNewer(info.version, current)) {
                     updateInfo = info
-                    updateText = "Version ${info.version} is available. You have $current."
+                    updateText = "Downloading and installing version ${info.version}..."
                     showUpdateModal = true
+                    shouldAutoInstall = autoInstall
                 } else {
                     updateInfo = null
                     updateText = "You are up to date ($current)."
@@ -2483,7 +2511,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 updateText = "Could not check: ${e.message}"
             }
-            busy = false
+            if (shouldAutoInstall) {
+                mainHandler.post { installUpdate() }
+            } else {
+                busy = false
+            }
         }
     }
 
@@ -2493,29 +2525,35 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         updatingApp = true
         busy = true
         updateProgress = null
-        updateText = "Downloading ${info.version}..."
+        updateText = "Downloading and installing the update"
         thread {
             try {
                 val file = Updater.download(ctx, info.apkUrl) { frac ->
                     mainHandler.post {
                         updateProgress = frac
                         if (frac != null) {
-                            updateText = "Downloading ${info.version}... ${(frac * 100).toInt()}%"
+                            updateText = "Downloading and installing the update (${(frac * 100).toInt()}%)"
                         }
                     }
                 }
                 val started = Updater.install(ctx, file)
-                updateText = if (started) {
-                    "Opening the installer..."
-                } else {
-                    "Allow installs from Deckora in the screen that opened, then tap install again."
+                mainHandler.post {
+                    updateText = if (started) {
+                        "Confirm the system update prompt if shown. Deckora will close briefly while Android applies the update."
+                    } else {
+                        "Allow installs from Deckora in the screen that opened, then tap Install again."
+                    }
                 }
+            } catch (_: java.util.concurrent.CancellationException) {
+                mainHandler.post { updateText = "Update cancelled." }
             } catch (e: Exception) {
-                updateText = "Update failed: ${e.message}"
+                mainHandler.post { updateText = "Update failed: ${e.message}" }
             } finally {
-                updatingApp = false
-                busy = false
-                updateProgress = null
+                mainHandler.post {
+                    updatingApp = false
+                    busy = false
+                    updateProgress = null
+                }
             }
         }
     }
@@ -2568,16 +2606,24 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         if (snap.source == "Phone") return
         val srcLabel = snap.source.ifBlank { "Web Hub" }
         if (snap.hasText) {
+            clipboardAutoSyncGuard.recordExternalText(snap.text)
             mainHandler.post {
                 clipboardTextDraft = snap.text
                 appendClipboardHistory(snap.text, srcLabel, snap.timestampMs)
+                if (autoClipboardSync) {
+                    AndroidClipboardBridge.writeText(ctx, "Deckora", snap.text)
+                }
                 clipboardStatusMessage = "Received text from $srcLabel."
                 clipboardSyncing = false
             }
         } else if (snap.hasImage) {
             val imgCopy = snap.imageBytes.copyOf()
+            clipboardAutoSyncGuard.recordExternalBytes(imgCopy)
             thread(name = "webhub-shot-decode") {
                 val bmp = decodeBoundedBitmap(imgCopy)
+                if (autoClipboardSync) {
+                    AndroidClipboardBridge.writeImageBytes(ctx, imgCopy, snap.mime)
+                }
                 mainHandler.post {
                     laptopScreenshotBytes = imgCopy
                     laptopScreenshotMime = snap.mime
@@ -2604,6 +2650,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             thread(name = "peer-shot-decode") {
                 val bytes = ClipboardImageCodec.decodeBase64(data.imageBase64)
                 val bmp = bytes?.let { decodeBoundedBitmap(it) }
+                if (bytes != null && bytes.isNotEmpty()) {
+                    clipboardAutoSyncGuard.recordExternalBytes(bytes)
+                    if (autoClipboardSync) {
+                        AndroidClipboardBridge.writeImageBytes(ctx, bytes, data.mime)
+                    }
+                }
                 mainHandler.post {
                     clipboardSyncing = false
                     if (bytes != null && bytes.isNotEmpty()) {
@@ -2611,24 +2663,85 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         laptopScreenshotMime = data.mime
                         laptopScreenshotBitmap = bmp
                         WebHubClipboardStore.setImage(bytes, data.mime, src)
-                        clipboardStatusMessage = "Pulled screenshot from $src (${bytes.size / 1024} KB)."
+                        clipboardStatusMessage = "Synced screenshot from $src (${bytes.size / 1024} KB)."
                     } else {
                         clipboardStatusMessage = "Received empty or invalid screenshot from $src."
                     }
                 }
             }
         } else if (data.text.isNotEmpty()) {
+            clipboardAutoSyncGuard.recordExternalText(data.text)
             mainHandler.post {
                 clipboardSyncing = false
                 clipboardTextDraft = data.text
                 appendClipboardHistory(data.text, src, if (data.timestampMs > 0L) data.timestampMs else System.currentTimeMillis())
                 AndroidClipboardBridge.writeText(ctx, "Deckora", data.text)
-                clipboardStatusMessage = "Pulled clipboard text from $src."
+                WebHubClipboardStore.setText(data.text, src)
+                clipboardStatusMessage = "Synced clipboard text from $src."
             }
         } else {
             mainHandler.post {
                 clipboardSyncing = false
                 clipboardStatusMessage = "Target clipboard is empty."
+            }
+        }
+    }
+
+    fun updateAutoClipboardSync(enabled: Boolean) {
+        autoClipboardSync = enabled
+        store.saveAutoClipboardSync(enabled)
+        if (enabled) {
+            syncPhoneClipboardIfChanged()
+        }
+    }
+
+    fun syncPhoneClipboardIfChanged() {
+        if (!autoClipboardSync) return
+        val wifi = client as? WifiInputController
+        val peerConnected = wifi?.isConnected == true
+        if (!peerConnected && !PcToolsState.webHubRunning) return
+
+        val text = AndroidClipboardBridge.readText(ctx).getOrNull()?.take(WifiInputConfig.MAX_CLIPBOARD_TEXT_CHARS)
+        if (!text.isNullOrEmpty() && clipboardAutoSyncGuard.shouldSyncText(text)) {
+            clipboardTextDraft = text
+            WebHubClipboardStore.setText(text, "Phone")
+            appendClipboardHistory(text, "Phone")
+            if (peerConnected && wifi != null && WifiInputConfig.CAP_CLIPBOARD_TEXT in wifi.peerCapabilities) {
+                wifi.sendClipboardSet(
+                    mime = "text/plain",
+                    text = text,
+                    sha256 = ClipboardImageCodec.sha256Hex(text.toByteArray(Charsets.UTF_8))
+                )
+                clipboardStatusMessage = "Auto-synced copied text to PC."
+            }
+            return
+        }
+
+        val imgBytes = AndroidClipboardBridge.readImageBytes(ctx)
+        if (imgBytes != null && imgBytes.isNotEmpty() && clipboardAutoSyncGuard.shouldSyncBytes(imgBytes)) {
+            thread(name = "auto-clip-img-push") {
+                val bmp = decodeBoundedBitmap(imgBytes)
+                val compressed = bmp?.let { ClipboardImageCodec.compressBitmapForNdjson(it) } ?: imgBytes
+                WebHubClipboardStore.setImage(imgBytes, "image/png", "Phone")
+                if (peerConnected && wifi != null &&
+                    WifiInputConfig.CAP_CLIPBOARD_IMAGE in wifi.peerCapabilities &&
+                    ClipboardSyncPlanner.isWithinNdjsonImageLimit(compressed.size)
+                ) {
+                    val b64 = java.util.Base64.getEncoder().encodeToString(compressed)
+                    if (b64.length <= WifiInputConfig.MAX_CLIPBOARD_IMAGE_BASE64_CHARS) {
+                        wifi.sendClipboardSet(
+                            mime = if (compressed === imgBytes) "image/png" else "image/jpeg",
+                            imageBase64 = b64,
+                            sha256 = ClipboardImageCodec.sha256Hex(compressed)
+                        )
+                    }
+                }
+                mainHandler.post {
+                    phoneScreenshotBytes = imgBytes
+                    phoneScreenshotMime = "image/png"
+                    phoneScreenshotBitmap = bmp
+                    clipboardStatusMessage = "Auto-synced copied image to PC."
+                }
             }
         }
     }
@@ -3627,6 +3740,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        if (clipListenerRegistered) {
+            try {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.removePrimaryClipChangedListener(primaryClipChangedListener)
+            } catch (_: Exception) {
+            }
+            clipListenerRegistered = false
+        }
         clipboardStoreUnsubscribe?.invoke()
         clipboardStoreUnsubscribe = null
         fileRegistryUnsubscribe?.invoke()

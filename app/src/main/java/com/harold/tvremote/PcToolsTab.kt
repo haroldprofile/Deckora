@@ -89,7 +89,7 @@ fun PcToolsTab(vm: RemoteViewModel) {
     var copiedMessage by remember { mutableStateOf("") }
     var showTopQr by remember { mutableStateOf(false) }
     var showCompanionQrDialog by remember { mutableStateOf(false) }
-    var companionQrExeMode by rememberSaveable { mutableStateOf(false) }
+    var companionQrExeMode by rememberSaveable { mutableStateOf(true) }
     var showQr by remember { mutableStateOf(false) }
     var qrModePair by rememberSaveable { mutableStateOf(false) }
     var showQrScanner by remember { mutableStateOf(false) }
@@ -468,11 +468,11 @@ fun PcToolsTab(vm: RemoteViewModel) {
                             }
                         }
                         Key3D(
-                            label = "Companion QR",
+                            label = "Companion QR / Link",
                             modifier = Modifier.weight(1f),
                             base = KeyBase,
                             faceHeight = 48.dp,
-                            fontSize = 12.sp
+                            fontSize = 11.sp
                         ) {
                             PcToolsState.refreshLocalIp(ctx)
                             showCompanionQrDialog = true
@@ -494,19 +494,19 @@ fun PcToolsTab(vm: RemoteViewModel) {
                                 ) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Key3D(
-                                            label = "Offline LAN (.zip)",
-                                            modifier = Modifier.weight(1f),
-                                            base = if (!companionQrExeMode) Accent else KeyBase,
-                                            faceHeight = 48.dp,
-                                            fontSize = 11.sp
-                                        ) { companionQrExeMode = false }
-                                        Key3D(
                                             label = "Windows (.exe)",
                                             modifier = Modifier.weight(1f),
                                             base = if (companionQrExeMode) Accent else KeyBase,
                                             faceHeight = 48.dp,
                                             fontSize = 11.sp
                                         ) { companionQrExeMode = true }
+                                        Key3D(
+                                            label = "Offline LAN (.zip)",
+                                            modifier = Modifier.weight(1f),
+                                            base = if (!companionQrExeMode) Accent else KeyBase,
+                                            faceHeight = 48.dp,
+                                            fontSize = 11.sp
+                                        ) { companionQrExeMode = false }
                                     }
                                     if (qrMat != null) {
                                         Box(
@@ -536,6 +536,34 @@ fun PcToolsTab(vm: RemoteViewModel) {
                                         color = TextDim,
                                         fontSize = 11.sp
                                     )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Key3D(
+                                            label = "Share Link",
+                                            modifier = Modifier.weight(1f),
+                                            base = Accent,
+                                            faceHeight = 44.dp,
+                                            fontSize = 12.sp
+                                        ) {
+                                            try {
+                                                val share = PcCompanionBundle.createCompanionLinkShareIntent(dlUrl)
+                                                ctx.startActivity(Intent.createChooser(share, "Share Deckora Companion Link"))
+                                            } catch (e: RuntimeException) {
+                                                copiedMessage = "Could not share link: ${e.message}"
+                                            }
+                                        }
+                                        Key3D(
+                                            label = "Copy Link",
+                                            modifier = Modifier.weight(1f),
+                                            base = KeyBase,
+                                            faceHeight = 44.dp,
+                                            fontSize = 12.sp
+                                        ) {
+                                            copyText("Deckora Companion link", dlUrl)
+                                        }
+                                    }
                                 }
                             },
                             confirmButton = {

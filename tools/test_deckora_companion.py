@@ -20,10 +20,29 @@ class DeckoraCompanionTests(unittest.TestCase):
                 preferred_ip="192.168.1.44",
                 run_at_startup=True,
                 minimize_to_tray=False,
+                auto_clipboard_sync=False,
             )
             orig.save(cfg_path)
             loaded = deckora_companion.CompanionConfig.load(cfg_path)
             self.assertEqual(loaded, orig)
+
+    def test_categories_and_bridge_controllers(self):
+        keys = [k for k, _ in deckora_companion.COMPANION_CATEGORIES]
+        self.assertEqual(keys, ["pairing", "bridges", "clipboard", "media", "settings"])
+
+        cam = deckora_companion.VirtualWebcamBridgeController()
+        ok, msg = cam.start("")
+        self.assertFalse(ok)
+        self.assertIn("IP", msg)
+
+        aud = deckora_companion.PcAudioBridgeController()
+        ok2, msg2 = aud.start("")
+        self.assertFalse(ok2)
+        self.assertIn("IP", msg2)
+
+        mods = deckora_companion.probe_optional_modules()
+        self.assertIn("pyvirtualcam", mods)
+        self.assertIn("pyaudiowpatch", mods)
 
     def test_pair_uri_and_qr_matrix_roundtrip(self):
         token = pc_qr.generate_pairing_token()

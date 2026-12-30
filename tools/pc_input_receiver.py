@@ -849,14 +849,136 @@ class PcClipboardHelper:
         finally:
             user32.CloseClipboard()
 
+    def _win_set_clipboard_image(self, img_bytes: bytes) -> bool:
+        if not img_bytes or detect_platform() != "windows" or self.dry_run:
+            return False
+        try:
+            from PIL import Image  # type: ignore
+
+            img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+            bmp_out = io.BytesIO()
+            img.save(bmp_out, "BMP")
+            dib_data = bmp_out.getvalue()[14:]  # Strip 14-byte BMP file header -> CF_DIB
+        except Exception:
+            return False
+        CF_DIB = 8
+        GMEM_MOVEABLE = 0x0002
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        user32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
+        user32.SetClipboardData.restype = ctypes.c_void_p
+        if not user32.OpenClipboard(0):
+            return False
+        try:
+            user32.EmptyClipboard()
+            hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(dib_data))
+            if not hmem:
+                return False
+            ptr = kernel32.GlobalLock(hmem)
+            if not ptr:
+                return False
+            try:
+                ctypes.memmove(ptr, dib_data, len(dib_data))
+            finally:
+                kernel32.GlobalUnlock(hmem)
+            user32.SetClipboardData(CF_DIB, hmem)
+            return True
+        except Exception:
+            return False
+        finally:
+            user32.CloseClipboard()
+
+    def _remember_synced_hash(self, raw_bytes: bytes) -> str:
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        self._last_synced_hash = digest
+        return digest
+
+    def poll_pc_clipboard_change(self) -> dict | None:
+        """
+        Checks Windows clipboard sequence number and returns a `clipboard_data` message
+        when the user copied new text or a screenshot on this PC (skipping phone-origin echoes).
+        """
+        if self.dry_run or detect_platform() != "windows":
+            return None
+        try:
+            seq = int(ctypes.windll.user32.GetClipboardSequenceNumber())
+        except Exception:
+            return None
+        last_seq = getattr(self, "_last_clip_seq", -1)
+        if seq == last_seq:
+            return None
+        self._last_clip_seq = seq
+        if last_seq == -1:
+            return None
+        ts = int(time.time() * 1000)
+        last_hash = getattr(self, "_last_synced_hash", "")
+
+        # 1. Check copied screenshot / image first
+        try:
+            from PIL import ImageGrab  # type: ignore
+
+            clip_img = ImageGrab.grabclipboard()
+            if clip_img is not None and hasattr(clip_img, "convert"):
+                encoded = _encode_image_within_limit(clip_img)
+                if encoded is not None:
+                    mime, data = encoded
+                    digest = hashlib.sha256(data).hexdigest()
+                    if digest == last_hash:
+                        return None
+                    self._last_synced_hash = digest
+                    self._last_image_mime = mime
+                    self._last_image_bytes = data
+                    return {
+                        "type": "clipboard_data",
+                        "ok": True,
+                        "mime": mime,
+                        "text": "",
+                        "imageBase64": base64.b64encode(data).decode("ascii"),
+                        "source": "pc",
+                        "timestampMs": ts,
+                        "error": "",
+                    }
+        except Exception:
+            pass
+
+        # 2. Check copied text
+        text = self._win_get_clipboard_text()
+        if text:
+            digest = hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest()
+            if digest == last_hash:
+                return None
+            self._last_synced_hash = digest
+            self._last_text = text
+            return {
+                "type": "clipboard_data",
+                "ok": True,
+                "mime": "text/plain",
+                "text": text,
+                "imageBase64": "",
+                "source": "pc",
+                "timestampMs": ts,
+                "error": "",
+            }
+        return None
+
     def set_clipboard(self, msg: dict) -> dict:
         mime = str(msg.get("mime", "text/plain")).strip().lower()
         if mime == "text/plain":
             raw_text = msg.get("text", "")
             text = "" if raw_text is None else str(raw_text)
             self._last_text = text
+            self._remember_synced_hash(text.encode("utf-8", errors="ignore"))
             if not self.dry_run and detect_platform() == "windows":
                 self._win_set_clipboard_text(text)
+                try:
+                    self._last_clip_seq = int(ctypes.windll.user32.GetClipboardSequenceNumber())
+                except Exception:
+                    pass
             return {
                 "type": "command_result",
                 "ok": True,
@@ -890,11 +1012,18 @@ class PcClipboardHelper:
                 }
             self._last_image_mime = mime
             self._last_image_bytes = img_bytes
+            self._remember_synced_hash(img_bytes)
+            wrote_os = self._win_set_clipboard_image(img_bytes)
+            if wrote_os:
+                try:
+                    self._last_clip_seq = int(ctypes.windll.user32.GetClipboardSequenceNumber())
+                except Exception:
+                    pass
             return {
                 "type": "command_result",
                 "ok": True,
                 "action": "clipboard_set",
-                "message": "Image stored on PC clipboard receiver",
+                "message": "Image copied to PC clipboard" if wrote_os else "Image stored on PC clipboard receiver",
             }
         return {
             "type": "command_result",
@@ -1773,6 +1902,7 @@ class PcInputReceiverServer:
         self.receive_dir = Path(receive_dir) if receive_dir else (pc_qr.DEFAULT_CONFIG_DIR / "received")
         self._transfers_lock = threading.Lock()
         self._pending_transfers: dict[str, dict] = {}
+        self.auto_clipboard_sync: bool = True
 
     def start(self):
         self._running.set()
@@ -1790,6 +1920,12 @@ class PcInputReceiverServer:
             threading.Thread(target=self._run_discovery, daemon=True).start()
 
         threading.Thread(target=self._accept_loop, daemon=True).start()
+        if not self.dry_run:
+            threading.Thread(
+                target=self._clipboard_watch_loop,
+                name="deckora-clipboard-watch",
+                daemon=True,
+            ).start()
 
         if self.relay_url:
             host_ws_url, client_ws_url = build_relay_urls(
@@ -1814,6 +1950,20 @@ class PcInputReceiverServer:
         elif self.tunnel_mode == "upnp":
             lan_ip = detect_lan_ipv4()
             self.remote_endpoint = try_upnp_port_map(lan_ip, self.actual_port)
+
+    def _clipboard_watch_loop(self) -> None:
+        while self._running.is_set():
+            try:
+                if self.auto_clipboard_sync:
+                    with self._clients_lock:
+                        has_clients = bool(self._clients)
+                    if has_clients:
+                        payload = self.clipboard.poll_pc_clipboard_change()
+                        if payload:
+                            self.broadcast_message(payload)
+            except Exception:
+                pass
+            time.sleep(0.6)
 
     def broadcast_message(self, msg: dict) -> None:
         with self._clients_lock:

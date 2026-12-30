@@ -409,20 +409,30 @@ pullClip(); setInterval(pullClip, 2000);
 </body></html>"""
 
         fun filesHtml(files: List<StagedSharedFile>, hasApk: Boolean): String {
+            val selectToolbar = if (files.isNotEmpty()) {
+                "<div class='row' style='justify-content:space-between;align-items:center;margin-bottom:8px'>" +
+                    "<label style='display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600'>" +
+                    "<input type='checkbox' id='selectAllFiles' onchange='toggleSelectAll(this)' />" +
+                    "<span>Select All (<span id='selCount'>0</span>/${files.size})</span></label>" +
+                    "<button class='primary sm' id='dlZipBtn' onclick='downloadSelectedZip()' disabled>Download Selected (.zip)</button>" +
+                    "</div>"
+            } else ""
             val rows = if (files.isEmpty()) {
                 "<p>No files staged yet. Pick files inside Deckora &rarr; Tools &rarr; Fast File Send, or drag &amp; drop files below.</p>"
             } else {
                 files.joinToString("") { f ->
                     val sizeKb = (f.sizeBytes / 1024L).coerceAtLeast(1L)
                     val tag = if (f.isReceived) "Uploaded" else "Shared"
-                    "<div class='file-row'><div><strong>${escapeHtml(f.fileName)}</strong> <span class='pill'>$tag · $sizeKb KB</span></div>" +
+                    "<div class='file-row'><label style='display:flex;align-items:center;gap:10px;cursor:pointer;flex:1;min-width:180px'>" +
+                        "<input type='checkbox' class='file-chk' value='${escapeHtml(f.id)}' onchange='updateSelState()' />" +
+                        "<span><strong>${escapeHtml(f.fileName)}</strong> <span class='pill'>$tag · $sizeKb KB</span></span></label>" +
                         "<a class='btn primary sm' href='/download/file?id=${escapeHtml(f.id)}' download='${escapeHtml(f.fileName)}'>Download</a></div>"
                 }
             }
             val apkBtn = if (hasApk) {
                 "<a class='btn primary sm' href='/download/deckora.apk' download='Deckora.apk'>Download Deckora APK</a>"
             } else ""
-            return WebHubTheme.head("Deckora Fast File Share", ".file-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:var(--elevated);border:1px solid var(--border)}#status{font-size:12px;color:var(--primary);font-weight:600}") + """
+            return WebHubTheme.head("Deckora Fast File Share", ".file-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:var(--elevated);border:1px solid var(--border)}#status{font-size:12px;color:var(--primary);font-weight:600}input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}") + """
 <body><div class="shell">
 ${WebHubTheme.topBar("/files", apkBtn)}
 <div class="card">
@@ -437,6 +447,7 @@ ${WebHubTheme.topBar("/files", apkBtn)}
 </div>
 <div class="card">
   <h2>Available Files</h2>
+  $selectToolbar
   $rows
 </div>
 </div>
@@ -445,6 +456,30 @@ const st = document.getElementById('status');
 const wave = document.getElementById('upWave');
 const fill = document.getElementById('upFill');
 const dz = document.getElementById('dropZone');
+function getCheckedIds(){
+  return Array.from(document.querySelectorAll('.file-chk:checked')).map(el => el.value);
+}
+function updateSelState(){
+  const all = document.querySelectorAll('.file-chk');
+  const checked = getCheckedIds();
+  const countEl = document.getElementById('selCount');
+  const selAllEl = document.getElementById('selectAllFiles');
+  const btn = document.getElementById('dlZipBtn');
+  if(countEl) countEl.textContent = String(checked.length);
+  if(selAllEl) selAllEl.checked = all.length > 0 && checked.length === all.length;
+  if(btn) btn.disabled = checked.length === 0;
+}
+function toggleSelectAll(master){
+  document.querySelectorAll('.file-chk').forEach(el => { el.checked = !!master.checked; });
+  updateSelState();
+}
+function downloadSelectedZip(){
+  const ids = getCheckedIds();
+  if(!ids.length) return;
+  const all = document.querySelectorAll('.file-chk');
+  const q = ids.length === all.length ? 'all' : ids.map(encodeURIComponent).join(',');
+  window.location.href = '/download/files.zip?ids=' + q;
+}
 dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
 dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
 dz.addEventListener('drop', e => {
@@ -933,6 +968,13 @@ setInterval(refreshStatus, 3000);
                     }
                     sendStagedFileDownload(socket, out, parseQueryParams(path)["id"].orEmpty())
                 }
+                cleanPath == "/download/files.zip" -> {
+                    if (ac != null && !ac.canView(clientIp, userAgent)) {
+                        sendError(out, 403, "Forbidden", "{\"error\":\"Access denied\"}")
+                        return
+                    }
+                    sendSelectedFilesZipDownload(socket, out, parseQueryParams(path)["ids"].orEmpty())
+                }
                 cleanPath == "/clipboard" -> {
                     if (ac != null && !ac.canView(clientIp, userAgent)) {
                         sendRawHtml(out, 403, "Forbidden", accessBlockedHtml())
@@ -1199,6 +1241,64 @@ setInterval(refreshStatus, 3000);
             .put("sha256", sha)
             .toString()
         sendJson(out, resp)
+    }
+
+    private fun sendSelectedFilesZipDownload(socket: Socket, out: OutputStream, idsParam: String) {
+        val reg = fileRegistry
+        if (reg == null) {
+            sendError(out, 404, "Not Found", "{\"error\":\"No files available\"}")
+            return
+        }
+        val selected: List<StagedSharedFile> = if (idsParam.isBlank() || idsParam.equals("all", ignoreCase = true)) {
+            reg.listFiles()
+        } else {
+            val wanted = idsParam.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            reg.listFiles().filter { it.id in wanted }
+        }.filter { it.file.isFile && FileTransferProtocol.isPathInsideDir(it.baseDir, it.file) }
+
+        if (selected.isEmpty()) {
+            sendError(out, 404, "Not Found", "{\"error\":\"No matching files found\"}")
+            return
+        }
+
+        val baos = java.io.ByteArrayOutputStream()
+        val usedNames = mutableSetOf<String>()
+        java.util.zip.ZipOutputStream(baos).use { zos ->
+            val buf = ByteArray(STREAM_CHUNK_BYTES)
+            for (entry in selected) {
+                var zipName = FileTransferProtocol.sanitizeFileName(entry.fileName)
+                var suffix = 1
+                while (!usedNames.add(zipName.lowercase())) {
+                    val dot = entry.fileName.lastIndexOf('.')
+                    zipName = if (dot > 0) {
+                        "${FileTransferProtocol.sanitizeFileName(entry.fileName.substring(0, dot))}_$suffix${entry.fileName.substring(dot)}"
+                    } else {
+                        "${FileTransferProtocol.sanitizeFileName(entry.fileName)}_$suffix"
+                    }
+                    suffix++
+                }
+                zos.putNextEntry(java.util.zip.ZipEntry(zipName))
+                entry.file.inputStream().use { fis ->
+                    while (true) {
+                        val n = fis.read(buf)
+                        if (n <= 0) break
+                        zos.write(buf, 0, n)
+                    }
+                }
+                zos.closeEntry()
+            }
+        }
+        val zipBytes = baos.toByteArray()
+        socket.soTimeout = 60_000
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/zip\r\n" +
+            "Content-Disposition: attachment; filename=\"Deckora-Files.zip\"\r\n" +
+            "Cache-Control: no-store\r\n" +
+            "Content-Length: ${zipBytes.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.write(zipBytes)
+        out.flush()
     }
 
     private fun sendStagedFileDownload(socket: Socket, out: OutputStream, id: String) {

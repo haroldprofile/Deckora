@@ -314,6 +314,13 @@ class AppStore(context: Context) {
         }
     }
 
+    fun loadAutoClipboardSync(): Boolean =
+        prefs.getBoolean("auto_clipboard_sync", true)
+
+    fun saveAutoClipboardSync(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_clipboard_sync", enabled).apply()
+    }
+
     var inAppCardStyle: WidgetStyle
         get() = WidgetStyle.values().firstOrNull { it.name == prefs.getString("in_app_card_style", null) }
             ?: WidgetStyle.DARK
