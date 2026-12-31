@@ -84,7 +84,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_OPEN_KEYBOARD = "com.harold.tvremote.EXTRA_OPEN_KEYBOARD"
+        const val EXTRA_TARGET_DEVICE_ID = "com.harold.tvremote.EXTRA_TARGET_DEVICE_ID"
+    }
+
     private val pendingSharedRemoteRaw = mutableStateOf<String?>(null)
+    private val pendingOpenKeyboardDeviceId = mutableStateOf<String?>(null)
+    private val pendingOpenKeyboardNonce = mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -113,7 +120,9 @@ class MainActivity : ComponentActivity() {
                 TvRemoteApp(
                     vm = vm,
                     incomingRemoteRaw = pendingSharedRemoteRaw.value,
-                    onConsumeIncomingRemote = { pendingSharedRemoteRaw.value = null }
+                    onConsumeIncomingRemote = { pendingSharedRemoteRaw.value = null },
+                    openKeyboardNonce = pendingOpenKeyboardNonce.value,
+                    openKeyboardDeviceId = pendingOpenKeyboardDeviceId.value
                 )
             }
         }
@@ -129,6 +138,10 @@ class MainActivity : ComponentActivity() {
         val raw = CustomIrFileShare.extractSharedRemoteContent(this, incoming)
         if (!raw.isNullOrBlank()) {
             pendingSharedRemoteRaw.value = raw
+        }
+        if (incoming?.getBooleanExtra(EXTRA_OPEN_KEYBOARD, false) == true) {
+            pendingOpenKeyboardDeviceId.value = incoming.getStringExtra(EXTRA_TARGET_DEVICE_ID)
+            pendingOpenKeyboardNonce.value += 1
         }
     }
 }
@@ -194,11 +207,26 @@ fun DeckoraTopTabStripContent(
 fun TvRemoteApp(
     vm: RemoteViewModel = viewModel(),
     incomingRemoteRaw: String? = null,
-    onConsumeIncomingRemote: () -> Unit = {}
+    onConsumeIncomingRemote: () -> Unit = {},
+    openKeyboardNonce: Int = 0,
+    openKeyboardDeviceId: String? = null
 ) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var activeOverlay by rememberSaveable { mutableStateOf("") } // "", "devices", "settings"
     var touchpadSubMode by rememberSaveable { mutableStateOf(0) } // 0 = Touchpad, 1 = Keyboard
+
+    LaunchedEffect(openKeyboardNonce) {
+        if (openKeyboardNonce > 0) {
+            if (!openKeyboardDeviceId.isNullOrBlank()) {
+                vm.savedDevices.firstOrNull { it.id == openKeyboardDeviceId }?.let { dev ->
+                    vm.selectAndConnectSavedDevice(dev)
+                }
+            }
+            activeOverlay = ""
+            touchpadSubMode = 1
+            tab = 1
+        }
+    }
     var showQrScanner by remember { mutableStateOf(false) }
     var pendingPreviewRemotes by remember { mutableStateOf<List<CustomIrRemote>?>(null) }
     var pendingImportError by remember { mutableStateOf<String?>(null) }

@@ -287,18 +287,22 @@ class R1R2AcceptanceTest {
         val invalidJson = """[{"id":"winput:lan:","name":"Broken","type":"WIFI_INPUT","host":""}]"""
         assertTrue(SavedDeviceCodec.decode(invalidJson).isEmpty())
 
-        // WidgetCommandPlanner routes WIFI_INPUT to OpenAppPrompt across all widget actions
+        // WidgetCommandPlanner routes WIFI_INPUT to OpenKeyboard for TEXT_INPUT and OpenAppPrompt for key actions
         for (action in WidgetAction.values()) {
             val plan = WidgetCommandPlanner.plan(lanDevice, action)
-            assertEquals(
-                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening Deckora.", lanDevice),
-                plan
-            )
+            val expectedLan = if (action == WidgetAction.TEXT_INPUT) {
+                WidgetExecutionPlan.OpenKeyboard(lanDevice)
+            } else {
+                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening Deckora.", lanDevice)
+            }
+            assertEquals(expectedLan, plan)
             val p2pPlan = WidgetCommandPlanner.plan(p2pDevice, action)
-            assertEquals(
-                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening Deckora.", p2pDevice),
-                p2pPlan
-            )
+            val expectedP2p = if (action == WidgetAction.TEXT_INPUT) {
+                WidgetExecutionPlan.OpenKeyboard(p2pDevice)
+            } else {
+                WidgetExecutionPlan.OpenAppPrompt("Wi-Fi Input requires opening Deckora.", p2pDevice)
+            }
+            assertEquals(expectedP2p, p2pPlan)
         }
 
         // Wi-Fi Direct logic role intent + deterministic GO IP resolution

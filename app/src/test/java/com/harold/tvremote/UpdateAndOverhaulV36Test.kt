@@ -108,4 +108,22 @@ class UpdateAndOverhaulV36Test {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun widgetConfigEncodesCustomArrowAndTextButtonsAndPlansKeyboard() {
+        val cfg = WidgetConfig(
+            appWidgetId = 42,
+            deviceId = "tv-living",
+            style = WidgetStyle.DARK,
+            buttons = listOf(WidgetAction.POWER, WidgetAction.UP, WidgetAction.DOWN, WidgetAction.LEFT, WidgetAction.RIGHT, WidgetAction.OK, WidgetAction.TEXT_INPUT)
+        )
+        val encoded = WidgetConfigCodec.encode(cfg)
+        val decoded = WidgetConfigCodec.decode(42, encoded)
+        assertNotNull(decoded)
+        assertEquals(cfg.buttons, decoded!!.buttons)
+
+        val dev = SavedDevice(id = "tv-living", name = "Living TV", type = SavedDeviceType.WIFI_TV, brand = Brand.SAMSUNG, host = "192.168.1.50")
+        assertEquals(WidgetExecutionPlan.WifiKey(dev, RemoteKey.UP), WidgetCommandPlanner.plan(dev, WidgetAction.UP))
+        assertEquals(WidgetExecutionPlan.OpenKeyboard(dev), WidgetCommandPlanner.plan(dev, WidgetAction.TEXT_INPUT))
+    }
 }

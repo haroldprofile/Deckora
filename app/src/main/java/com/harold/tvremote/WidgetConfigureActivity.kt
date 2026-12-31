@@ -61,8 +61,9 @@ class WidgetConfigureActivity : ComponentActivity() {
                     devices = devices,
                     initialDeviceId = existing?.deviceId ?: store.selectedSavedDeviceId ?: devices.firstOrNull()?.id,
                     initialStyle = existing?.style ?: store.inAppCardStyle,
-                    onSave = { device, style ->
-                        store.saveWidgetConfig(WidgetConfig(appWidgetId, device.id, style))
+                    initialButtons = existing?.buttons ?: WidgetAction.dpadAndTextButtons,
+                    onSave = { device, style, buttons ->
+                        store.saveWidgetConfig(WidgetConfig(appWidgetId, device.id, style, buttons))
                         val manager = AppWidgetManager.getInstance(this)
                         TvRemoteWidgetProvider.updateWidget(this, manager, appWidgetId)
                         setResult(
@@ -86,13 +87,15 @@ private fun WidgetConfigureScreen(
     devices: List<SavedDevice>,
     initialDeviceId: String?,
     initialStyle: WidgetStyle,
-    onSave: (SavedDevice, WidgetStyle) -> Unit,
+    initialButtons: List<WidgetAction>,
+    onSave: (SavedDevice, WidgetStyle, List<WidgetAction>) -> Unit,
     onOpenApp: () -> Unit
 ) {
     var selectedDeviceId by remember { mutableStateOf(initialDeviceId) }
     var selectedStyle by remember {
         mutableStateOf(if (initialStyle == WidgetStyle.LIGHT) WidgetStyle.LIGHT else WidgetStyle.DARK)
     }
+    var selectedButtons by remember { mutableStateOf(initialButtons.ifEmpty { WidgetAction.defaultButtons }) }
 
     GlassScaffoldBackground {
         Column(
@@ -114,6 +117,63 @@ private fun WidgetConfigureScreen(
                             faceHeight = 48.dp,
                             fontSize = 12.sp
                         ) { selectedStyle = style }
+                    }
+                }
+            }
+
+            SectionCardPublic("Buttons to display (${selectedButtons.size})") {
+                Text(
+                    text = "Pick any keys including arrow D-Pad (▲ ▼ ◀ ▶) and ⌨ Text (opens keyboard input). Resize the widget on your home screen to show more rows.",
+                    color = TextDim,
+                    fontSize = 12.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Key3D(
+                        label = "D-Pad + Text",
+                        modifier = Modifier.weight(1f),
+                        base = if (selectedButtons == WidgetAction.dpadAndTextButtons) Accent else KeyBase,
+                        faceHeight = 42.dp,
+                        fontSize = 11.sp
+                    ) { selectedButtons = WidgetAction.dpadAndTextButtons }
+                    Key3D(
+                        label = "Compact",
+                        modifier = Modifier.weight(1f),
+                        base = if (selectedButtons == WidgetAction.defaultButtons) Accent else KeyBase,
+                        faceHeight = 42.dp,
+                        fontSize = 11.sp
+                    ) { selectedButtons = WidgetAction.defaultButtons }
+                    Key3D(
+                        label = "All Keys",
+                        modifier = Modifier.weight(1f),
+                        base = if (selectedButtons.size == WidgetAction.values().size) Accent else KeyBase,
+                        faceHeight = 42.dp,
+                        fontSize = 11.sp
+                    ) { selectedButtons = WidgetAction.values().toList() }
+                }
+                WidgetAction.values().toList().chunked(3).forEach { rowActions ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowActions.forEach { action ->
+                            val enabled = action in selectedButtons
+                            Key3D(
+                                label = if (enabled) "✓ ${action.label}" else action.label,
+                                modifier = Modifier.weight(1f),
+                                base = if (enabled) Accent else KeyBase,
+                                faceHeight = 44.dp,
+                                fontSize = 11.sp
+                            ) {
+                                selectedButtons = if (enabled) {
+                                    if (selectedButtons.size > 1) selectedButtons - action else selectedButtons
+                                } else {
+                                    selectedButtons + action
+                                }
+                            }
+                        }
+                        repeat(3 - rowActions.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -157,7 +217,7 @@ private fun WidgetConfigureScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     val chosen = devices.firstOrNull { it.id == selectedDeviceId } ?: devices.first()
                     Key3D("Save widget", Modifier.fillMaxWidth(), base = Accent) {
-                        onSave(chosen, selectedStyle)
+                        onSave(chosen, selectedStyle, selectedButtons)
                     }
                 }
             }

@@ -2249,13 +2249,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             is WidgetExecutionPlan.CustomIrKey -> {
                 sendCustomIrButton(plan.button)
             }
+            is WidgetExecutionPlan.OpenKeyboard -> {
+                selectAndConnectSavedDevice(device)
+                notice = "Open the Keyboard tab to type on ${device.name}."
+            }
             is WidgetExecutionPlan.OpenAppPrompt -> {
                 if (device.type == SavedDeviceType.BLUETOOTH_HID) {
                     val matchesBt = connectionMode == ConnectionMode.BLUETOOTH &&
                         btAddress == device.btAddress &&
                         connected
                     if (matchesBt) {
-                        key(action.remoteKey)
+                        action.remoteKey?.let { key(it) }
                     } else {
                         selectAndConnectSavedDevice(device)
                         notice = plan.reason
@@ -2265,7 +2269,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         wifiInputHost.trim() == device.host &&
                         connected
                     if (matchesInput) {
-                        key(action.remoteKey)
+                        action.remoteKey?.let { key(it) }
                     } else {
                         selectAndConnectSavedDevice(device)
                         notice = plan.reason
